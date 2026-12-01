@@ -54,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
@@ -63,6 +64,9 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -159,15 +163,17 @@ internal fun DozzieChatOverlay(
     visible: Boolean,
     onClose: () -> Unit,
     onMicGranted: () -> Unit = {},
+    onCircle: () -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
         var showHistory by remember { mutableStateOf(false) }
 
         // Plus-panel + attachments state
-        val context          = LocalContext.current
-        var plusOpen         by remember { mutableStateOf(false) }
-        var attachedImage    by remember { mutableStateOf<android.net.Uri?>(null) }
+        val context            = LocalContext.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        var plusOpen           by remember { mutableStateOf(false) }
+        var attachedImage      by remember { mutableStateOf<android.net.Uri?>(null) }
         // Invisible catcher: when the + panel is open, any tap outside it
         // (and outside the input bar) closes the panel — no visual change
         if (plusOpen) {
@@ -422,8 +428,22 @@ internal fun DozzieChatOverlay(
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     },
+                    onCircle  = { plusOpen = false; onCircle() },
                 )
                 Spacer(Modifier.height(10.dp))
+
+                // Quick-action chips — tap to trigger without opening the + menu
+                QuickActionsRow(
+                    actions = listOf(
+                        QuickAction(
+                            label = "Circle to translate",
+                            icon  = { Icon(Icons.Filled.CropFree, null, tint = WordOrange, modifier = Modifier.size(20.dp)) },
+                            onTap = { keyboardController?.hide(); onCircle() },
+                        ),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
 
                 ChatInputBar(
                     plusOpen  = plusOpen,
@@ -905,6 +925,52 @@ private fun ChatInputBar(
     }
 }
 
+// ── Quick-action chips — always-visible row directly above the input bar ──────
+
+private data class QuickAction(
+    val label: String,
+    val icon:  @Composable () -> Unit,
+    val onTap: () -> Unit,
+)
+
+@Composable
+private fun QuickActionsRow(
+    actions:  List<QuickAction>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        actions.forEach { action ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .shadow(4.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White)
+                    .border(1.dp, Color(0x1A2E3642), RoundedCornerShape(50))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { action.onTap() }
+                    .padding(start = 14.dp, end = 18.dp),
+            ) {
+                action.icon()
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    text       = action.label,
+                    fontFamily = Nunito,
+                    fontWeight = FontWeight.Bold,
+                    fontSize   = 13.sp,
+                    color      = KoalaDark,
+                    maxLines   = 1,
+                )
+            }
+        }
+    }
+}
+
 // ── Plus-panel: the options that scatter up out of the + button ──────────────
 // Proper vector icons, one combined pill per option (icon + label together).
 // Translate / Capture / Files are inert for now (their brains arrive with v2)
@@ -920,10 +986,11 @@ private data class PlusOption(
 private fun PlusPanel(
     plusOpen: Boolean,
     onGallery: () -> Unit,
+    onCircle: () -> Unit,
 ) {
     val options = listOf(
         PlusOption("Translate", { Icon(Icons.Filled.Translate,  "Translate", tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
-        PlusOption("Capture",   { Icon(Icons.Filled.Screenshot, "Capture",   tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
+        PlusOption("Capture",   { Icon(Icons.Filled.Screenshot, "Capture",   tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = onCircle),
         PlusOption("Gallery",   { Icon(Icons.Filled.Image,      "Gallery",   tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = onGallery),
         PlusOption("Files",     { Icon(Icons.Filled.Folder,     "Files",     tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
     )
