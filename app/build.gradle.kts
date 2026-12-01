@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.gson)
     implementation(libs.security.crypto)
+    implementation(libs.coil.compose)
     debugImplementation(libs.okhttp.logging)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)

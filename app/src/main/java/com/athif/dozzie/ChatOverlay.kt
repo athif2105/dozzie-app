@@ -100,6 +100,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.athif.dozzie.ui.theme.Fredoka
 import com.athif.dozzie.ui.theme.KoalaCream
 import com.athif.dozzie.ui.theme.KoalaDark
@@ -502,6 +504,10 @@ internal fun DozzieChatOverlay(
 @Composable
 private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
     var searchText by remember { mutableStateOf("") }
+    val context     = LocalContext.current
+    val displayName by AppPreferences.displayName(context).collectAsState(initial = "")
+    val photoUrl    by AppPreferences.photoUrl(context).collectAsState(initial = "")
+    val firstName   = firstNameFrom(displayName).ifEmpty { "You" }
 
     Column(
         modifier = modifier
@@ -687,19 +693,45 @@ private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector        = Icons.Filled.Person,
-                    contentDescription = "Profile",
-                    tint               = KoalaDark,
-                    modifier           = Modifier.size(20.dp),
-                )
+                // Profile avatar — photo if available, initial letter fallback
+                Box(
+                    modifier         = Modifier.size(32.dp).clip(CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Initial-letter fallback always rendered underneath
+                    Box(
+                        modifier         = Modifier.fillMaxSize().background(WordOrange),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text       = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "Y",
+                            fontFamily = Nunito,
+                            fontWeight = FontWeight.Bold,
+                            fontSize   = 13.sp,
+                            color      = Color.White,
+                        )
+                    }
+                    if (photoUrl.isNotEmpty()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(photoUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = null,
+                            contentScale       = ContentScale.Crop,
+                            modifier           = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text       = "You",   // TODO: replace with user's first name from profile
+                    text       = firstName,
                     fontFamily = Nunito,
                     fontWeight = FontWeight.Medium,
                     fontSize   = 15.sp,
                     color      = KoalaDark,
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.weight(1f))

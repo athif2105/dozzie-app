@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -102,6 +103,7 @@ fun SettingsScreen(navController: NavController) {
     val view           = LocalView.current
 
     val petId         by AppPreferences.selectedPet(context).collectAsState(initial = "")
+    val email         by AppPreferences.email(context).collectAsState(initial = "")
     val bubbleEnabled by AppPreferences.bubbleEnabled(context).collectAsState(initial = false)
     val bubbleSize    by AppPreferences.bubbleSizeDp(context).collectAsState(initial = 160)
     val bubbleOn      by rememberUpdatedState(bubbleEnabled)
@@ -284,7 +286,8 @@ fun SettingsScreen(navController: NavController) {
             SettingsCard {
                 SettingsRow(
                     title    = "Signed in",
-                    trailing = { RowMeta("Google account") },
+                    subtitle = email.ifEmpty { null },
+                    trailing = { RowMeta("Google") },
                 )
                 RowDivider()
                 SettingsRow(
@@ -612,6 +615,8 @@ private fun SettingsRow(
                     fontFamily = Nunito,
                     fontSize   = 12.5.sp,
                     color      = if (enabled) MutedText else MutedText.copy(alpha = 0.6f),
+                    maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis,
                 )
             }
         }
