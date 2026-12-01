@@ -965,6 +965,7 @@ private fun QuickActionsRow(
                     fontSize   = 13.sp,
                     color      = KoalaDark,
                     maxLines   = 1,
+                    overflow   = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -44,7 +44,11 @@ class AuthAuthenticatorTest {
             saveTokens      = saveTokens,
             doRefresh       = doRefresh,
         )
+        // Mirror the real ApiClient setup: AuthInterceptor adds the Authorization
+        // header so authenticate() receives it in response.request and the
+        // single-flight check ("token that failed" vs current token) works correctly.
         val client = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(accessToken = getAccessToken))
             .authenticator(auth)
             .build()
         return Pair(client, auth)
@@ -96,15 +100,20 @@ class AuthAuthenticatorTest {
         val refreshCallCount = AtomicInteger(0)
         val newToken = "refreshed.token"
 
+        // Shared mutable token state: saveTokens updates it so the second thread's
+        // getAccessToken() returns the refreshed token and detects that a refresh
+        // already happened (the single-flight guard in AuthAuthenticator).
+        val storedAccessToken = AtomicReference("stale.token")
+
         // We use a real lock instead of MockWebServer here because we need
         // fine-grained control over the concurrent authentication flow.
         val firstRefreshStarted = CountDownLatch(1)
         val firstRefreshMayFinish = CountDownLatch(1)
 
         val auth = AuthAuthenticator(
-            getAccessToken  = { "stale.token" },
+            getAccessToken  = { storedAccessToken.get() },
             getRefreshToken = { "refresh.token" },
-            saveTokens      = { _, _, _ -> },
+            saveTokens      = { a, _, _ -> storedAccessToken.set(a) },
             doRefresh       = { _ ->
                 val callIndex = refreshCallCount.incrementAndGet()
                 if (callIndex == 1) {
