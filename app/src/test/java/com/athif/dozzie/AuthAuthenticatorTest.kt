@@ -255,4 +255,34 @@ class AuthAuthenticatorTest {
         assertEquals(0, refreshCalled.get())   // refresh must never be called
         assertEquals(1, server.requestCount)   // no retry
     }
+
+    // ── Test 6: request with no Authorization header is not retried ───────────
+
+    @Test
+    fun `401 on request with no Authorization header does not refresh or retry`() {
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        val refreshCalled = AtomicInteger(0)
+
+        // Build the client WITHOUT AuthInterceptor so the outgoing request
+        // carries no Authorization header — simulates an unauthenticated call.
+        val auth = AuthAuthenticator(
+            getAccessToken  = { "token" },
+            getRefreshToken = { "refresh" },
+            saveTokens      = { _, _, _ -> },
+            doRefresh       = { _ ->
+                refreshCalled.incrementAndGet()
+                RefreshResponse("new", "new-refresh", 9999999999000L)
+            },
+        )
+        val client = OkHttpClient.Builder().authenticator(auth).build()
+
+        val response = client.newCall(
+            Request.Builder().url(server.url("/pet/data")).build()
+        ).execute()
+
+        assertEquals(401, response.code)
+        assertEquals(0, refreshCalled.get())   // doRefresh must not be called
+        assertEquals(1, server.requestCount)   // no retry
+    }
 }

@@ -57,11 +57,17 @@ class AuthAuthenticator(
             return null
         }
 
-        // 3. Single-flight check: if another thread already refreshed while we
-        //    were waiting for the lock, the current access token will differ from
-        //    the one that caused this 401. Reuse the new token without refreshing.
+        // 3. If the request had no Authorization header there is no token to
+        //    refresh — AuthInterceptor didn't attach one, meaning the user is
+        //    not signed in or the endpoint is unauthenticated. Return null so
+        //    OkHttp forwards the 401 to the caller without retrying.
         val tokenThatFailed = response.request.header("Authorization")
             ?.removePrefix("Bearer ")
+        if (tokenThatFailed == null) return null
+
+        // 5. Single-flight check: if another thread already refreshed while we
+        //    were waiting for the lock, the current access token will differ from
+        //    the one that caused this 401. Reuse the new token without refreshing.
         val currentToken = getAccessToken()
         if (currentToken != null && currentToken != tokenThatFailed) {
             return response.request.newBuilder()
@@ -69,7 +75,7 @@ class AuthAuthenticator(
                 .build()
         }
 
-        // 4. Attempt the refresh.
+        // 6. Attempt the refresh.
         val refreshToken = getRefreshToken() ?: run {
             onRefreshFailed()
             return null
