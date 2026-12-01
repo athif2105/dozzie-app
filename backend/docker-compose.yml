@@ -1,0 +1,22 @@
+# Runs a local PostgreSQL instance for development.
+# Requires Docker Desktop: https://www.docker.com/products/docker-desktop
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down          (keeps data)
+# Reset:  docker compose down -v       (wipes data — use carefully)
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dozzie
+      POSTGRES_PASSWORD: dozzie_dev
+      POSTGRES_DB: dozzie_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

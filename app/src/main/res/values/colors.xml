@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dozzie koala palette -->
+    <color name="koala_grey">#7C8B9E</color>
+    <color name="koala_peach">#FFAE9E</color>
+    <color name="koala_dark">#2E3642</color>
+    <color name="koala_cream">#FDFBF7</color>
+</resources>

@@ -1,0 +1,56 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Drop shadow -->
+    <path
+        android:pathData="M256,452 m-110,0 a110,18 0 1,0 220,0 a110,18 0 1,0 -220,0"
+        android:fillColor="#2E3642"
+        android:fillAlpha="0.10"/>
+
+    <!-- Ball body -->
+    <path
+        android:pathData="M240,272 m-170,0 a170,170 0 1,0 340,0 a170,170 0 1,0 -340,0"
+        android:fillColor="#7DB8EC"/>
+
+    <!-- Ball shading -->
+    <path
+        android:pathData="M90,272 C90,360 160,442 240,442 C330,442 410,362 410,272 C380,380 300,420 220,410 C150,402 100,350 90,272 Z"
+        android:fillColor="#5E9AD2"
+        android:fillAlpha="0.45"/>
+
+    <!-- Top seam -->
+    <path
+        android:pathData="M84,214 C170,276 306,276 396,206"
+        android:strokeColor="#FDFBF7"
+        android:strokeWidth="30"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent"/>
+
+    <!-- Bottom seam -->
+    <path
+        android:pathData="M100,330 C180,392 300,392 384,322"
+        android:strokeColor="#FDFBF7"
+        android:strokeWidth="30"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent"/>
+
+    <!-- Reflection glare (rotated ellipse) -->
+    <group
+        android:rotation="-35"
+        android:pivotX="170"
+        android:pivotY="162">
+        <path
+            android:pathData="M170,162 m-40,0 a40,22 0 1,0 80,0 a40,22 0 1,0 -80,0"
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.5"/>
+    </group>
+
+    <!-- Sparkle -->
+    <path
+        android:pathData="M420,70 Q428,118 476,126 Q428,134 420,182 Q412,134 364,126 Q412,118 420,70 Z"
+        android:fillColor="#F4B860"/>
+
+</vector>

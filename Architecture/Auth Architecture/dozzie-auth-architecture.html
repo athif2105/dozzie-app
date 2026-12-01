@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dozzie — Authentication &amp; Authorisation Architecture</title>
+<style>
+:root{
+  --bg:#F6F6F3; --surface:#FFFFFF; --ink:#1E2328; --muted:#5F6670; --faint:#8A9099; --line:#DADAD3; --line2:#C9C9C0;
+  --edge:#7A8089; --accent:#2F5D9E; --pill:#FFFFFF; --shadow:0 1px 2px rgba(20,24,30,.06),0 4px 16px rgba(20,24,30,.06);
+  --grid:#E6E6E0;
+  --android-f:#EEF2F7; --android-s:#B7C4D6; --android-a:#4F76A6;
+  --backend-f:#F4F0E8; --backend-s:#D6CBB6; --backend-a:#9A8250;
+  --external-f:#EDF3EE; --external-s:#BCCDBE; --external-a:#5F9068;
+  --store-f:#F1EEF6; --store-s:#CCC4DB; --store-a:#7F6FA6;
+  --security-f:#F8EEEE; --security-s:#DDBEBE; --security-a:#B05F5F;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#16181B; --surface:#1F2327; --ink:#E8EAED; --muted:#A3A9B2; --faint:#7C838D; --line:#33383E; --line2:#444A52;
+    --edge:#8C939D; --accent:#7FA8E6; --pill:#23282D; --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.35);
+    --grid:#20242A;
+    --android-f:#202833; --android-s:#3B4B60; --android-a:#7FA3D1;
+    --backend-f:#2A2720; --backend-s:#4C4533; --backend-a:#C7AE78;
+    --external-f:#212A23; --external-s:#3B5240; --external-a:#86BB8F;
+    --store-f:#272333; --store-s:#4A4261; --store-a:#A797CF;
+    --security-f:#30211F; --security-s:#5B3A38; --security-a:#D88A8A;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+#app{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh}
+header{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+header .logo{width:30px;height:30px;border-radius:9px;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
+header h1{font-size:15px;line-height:1.2;margin:0;font-weight:650;letter-spacing:-.005em}
+header p{margin:2px 0 0;font-size:12.5px;color:var(--muted);line-height:1.3}
+header .grow{flex:1;min-width:0}
+#infoBtn{display:none;border:1px solid var(--line2);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+main{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 390px;min-height:0}
+#stage{position:relative;overflow:hidden;min-width:0;min-height:0;background:
+  radial-gradient(var(--grid) 1px,transparent 1.2px) 0 0/22px 22px,var(--bg);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage.panning{cursor:grabbing}
+#svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#vp{transition:opacity .18s ease}
+#vp.swap{opacity:0}
+.group rect{fill:color-mix(in srgb,var(--surface) 55%,transparent);stroke:var(--line2);stroke-width:1.2;stroke-dasharray:6 5}
+.group text{fill:var(--faint);font-size:11px;font-weight:650;letter-spacing:.12em;text-transform:uppercase}
+.node{cursor:pointer;outline:none}
+.node .box{stroke-width:1.3;transition:stroke .15s,filter .15s}
+.node.k-android .box{fill:var(--android-f);stroke:var(--android-s)} .node.k-android .acc{fill:var(--android-a)} .node.k-android .tag{fill:var(--android-a)}
+.node.k-backend .box{fill:var(--backend-f);stroke:var(--backend-s)} .node.k-backend .acc{fill:var(--backend-a)} .node.k-backend .tag{fill:var(--backend-a)}
+.node.k-external .box{fill:var(--external-f);stroke:var(--external-s)} .node.k-external .acc{fill:var(--external-a)} .node.k-external .tag{fill:var(--external-a)}
+.node.k-store .box{fill:var(--store-f);stroke:var(--store-s)} .node.k-store .acc{fill:var(--store-a)} .node.k-store .tag{fill:var(--store-a)}
+.node.k-security .box{fill:var(--security-f);stroke:var(--security-s)} .node.k-security .acc{fill:var(--security-a)} .node.k-security .tag{fill:var(--security-a)}
+.node.dashed .box{stroke-dasharray:6 4}
+.node .tag{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.node .ttl{fill:var(--ink);font-size:14.5px;font-weight:650}
+.node .sub{fill:var(--muted);font-size:12.5px}
+.node:hover .box{stroke:var(--accent)}
+.node:focus-visible .box{stroke:var(--accent);stroke-width:2.4}
+.node.sel .box{stroke:var(--accent);stroke-width:2.6;filter:drop-shadow(0 3px 8px rgba(47,93,158,.28))}
+.edge{cursor:pointer;outline:none}
+.edge .line{fill:none;stroke:var(--edge);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.edge.dash .line{stroke-dasharray:6 5}
+.edge .hit{fill:none;stroke:transparent;stroke-width:16}
+.edge .pill{fill:var(--pill);stroke:var(--line2);stroke-width:1}
+.edge .num{fill:var(--ink)}
+.edge .numt{fill:var(--surface);font-size:10px;font-weight:700}
+.edge .lbl{fill:var(--ink);font-size:12.5px}
+.edge:hover .line,.edge:focus-visible .line{stroke:var(--accent)}
+.edge:hover .pill,.edge:focus-visible .pill{stroke:var(--accent)}
+.edge.rel .line,.edge.sel .line{stroke:var(--accent);stroke-width:2.4}
+.edge.rel .pill,.edge.sel .pill{stroke:var(--accent)}
+.edge.rel .num,.edge.sel .num{fill:var(--accent)}
+svg.hasSel .node:not(.sel):not(.rel){opacity:.42}
+svg.hasSel .edge:not(.rel):not(.sel){opacity:.28}
+.mk{fill:var(--edge)} .mkH{fill:var(--accent)}
+.ctl{position:absolute;right:14px;bottom:14px;display:flex;align-items:center;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:var(--shadow)}
+.ctl button{border:0;background:transparent;min-width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:17px;line-height:1;display:grid;place-items:center;padding:0 8px}
+.ctl button:hover{background:var(--bg)}
+.ctl .fit{font-size:12.5px;font-weight:600;gap:6px;display:flex;align-items:center}
+.ctl .zl{min-width:48px;text-align:center;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ctl .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);justify-content:flex-end;max-width:560px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid}
+.hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--ink);color:var(--surface);font-size:12px;padding:7px 14px;border-radius:999px;transition:opacity .4s;white-space:nowrap;pointer-events:none;max-width:92%;overflow:hidden;text-overflow:ellipsis}
+.hint.off{opacity:0}
+aside{background:var(--surface);border-left:1px solid var(--line);overflow:auto;min-height:0;position:relative}
+.pin{padding:20px 22px 28px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);background:var(--bg)}
+.chip.k-android{color:var(--android-a);border-color:var(--android-s);background:var(--android-f)}
+.chip.k-backend{color:var(--backend-a);border-color:var(--backend-s);background:var(--backend-f)}
+.chip.k-external{color:var(--external-a);border-color:var(--external-s);background:var(--external-f)}
+.chip.k-store{color:var(--store-a);border-color:var(--store-s);background:var(--store-f)}
+.chip.k-security{color:var(--security-a);border-color:var(--security-s);background:var(--security-f)}
+aside h2{font-size:19px;line-height:1.25;margin:0 0 4px;letter-spacing:-.01em}
+aside .sub{margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.45}
+aside h3{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:20px 0 6px;font-weight:700}
+aside p{margin:0 0 8px;font-size:14px;line-height:1.55}
+.ana{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 13px;font-size:13.5px;line-height:1.5;color:var(--ink)}
+.ana b{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+.links{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.links button{width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 11px;cursor:pointer;font-size:13px;line-height:1.4;display:block}
+.links button:hover{border-color:var(--accent)}
+.links .dir{display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:700}
+.links .who{font-weight:600}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.steps button{width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 11px;cursor:pointer;font-size:13px;line-height:1.4;display:flex;gap:10px;align-items:flex-start}
+.steps button:hover{border-color:var(--accent)}
+.steps .n{flex:none;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--surface);font-size:11px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+.comp{display:flex;flex-wrap:wrap;gap:6px}
+.comp button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 11px;cursor:pointer;font-size:12.5px}
+.comp button:hover{border-color:var(--accent)}
+details{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px;background:var(--surface)}
+details summary{cursor:pointer;font-size:13px;font-weight:600}
+details p{margin:6px 0 2px;font-size:13px;color:var(--muted)}
+.back{border:0;background:none;color:var(--accent);cursor:pointer;font-size:13px;padding:0;margin-bottom:12px}
+.close{position:absolute;top:12px;right:12px;border:1px solid var(--line);background:var(--surface);width:32px;height:32px;border-radius:50%;cursor:pointer;display:none;font-size:15px}
+.howto{font-size:12.5px;color:var(--muted);line-height:1.6;margin:0 0 6px}
+nav{display:flex;border-top:1px solid var(--line);background:var(--surface);overflow-x:auto;scrollbar-width:thin;padding:6px 8px calc(6px + env(safe-area-inset-bottom));gap:6px}
+nav button{flex:1 0 168px;min-width:168px;text-align:left;border:1px solid transparent;background:transparent;border-radius:12px;padding:8px 12px;cursor:pointer;display:flex;flex-direction:column;gap:1px;line-height:1.25}
+nav button:hover{background:var(--bg)}
+nav button .top{font-size:10.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+nav button .ttl{font-size:12.5px;font-weight:600;color:var(--ink)}
+nav button[aria-selected=true]{background:var(--bg);border-color:var(--line2)}
+nav button[aria-selected=true] .top{color:var(--accent)}
+nav button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:980px){
+  main{grid-template-columns:minmax(0,1fr)}
+  aside{position:absolute;left:0;right:0;bottom:0;max-height:58%;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.14);transform:translateY(105%);transition:transform .25s ease;z-index:5}
+  aside.open{transform:none}
+  .close{display:block}
+  #infoBtn{display:block}
+  .legend{display:none}
+  .ctl{bottom:12px;right:12px}
+  header p{display:none}
+  nav button{flex:1 0 150px;min-width:150px}
+}
+@media (prefers-reduced-motion:reduce){#vp,aside,.hint{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="logo" aria-hidden="true">D</div>
+    <div class="grow">
+      <h1>Dozzie · Authentication &amp; Authorisation</h1>
+      <p id="hdrSub">Click any box or arrow label for a plain-English explanation.</p>
+    </div>
+    <div class="legend" id="legend" aria-label="Colour legend"></div>
+    <button id="infoBtn" type="button">Overview</button>
+  </header>
+  <main>
+    <section id="stage" aria-label="Architecture diagram">
+      <svg id="svg" role="group" aria-label="Diagram canvas. Drag to pan, scroll to zoom.">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path class="mk" d="M0 .5L10 5L0 9.5z"/></marker>
+          <marker id="arrH" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path class="mkH" d="M0 .5L10 5L0 9.5z"/></marker>
+        </defs>
+        <g id="vp"></g>
+      </svg>
+      <div class="hint" id="hint">Click a box · scroll to zoom · drag to pan</div>
+      <div class="ctl" role="toolbar" aria-label="Zoom controls">
+        <button id="zOut" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button>
+        <span class="zl" id="zl">100%</span>
+        <button id="zIn" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+        <span class="sep"></span>
+        <button id="zFit" type="button" class="fit" aria-label="Reset and fit to screen" title="Reset / fit to screen (0)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>Fit</button>
+      </div>
+    </section>
+    <aside id="panel" aria-live="polite"><button class="close" id="closeBtn" type="button" aria-label="Close panel">✕</button><div class="pin" id="panelBody"></div></aside>
+  </main>
+  <nav id="tabs" role="tablist" aria-label="Diagram stages"></nav>
+</div>
+
+<script>
+'use strict';
+/* ============================================================
+   CONTENT
+   ============================================================ */
+const KINDS={android:'Android app',backend:'Backend (FastAPI)',external:'External service',store:'Storage',security:'Security check'};
+
+/* Every component, described once and reused by any diagram that shows it. */
+const C={
+ signin:{k:'android',t:'Sign-in screen',s:'AuthScreen · Google button',
+  what:'The screen with the “Sign in with Google” button. When it is tapped it asks Android’s Credential Manager for a Google account and, once that works, sends the user into the app.',
+  why:'It is the front door. Today it only flips an IS_LOGGED_IN flag in DataStore after the sign-in succeeds, so nothing is ever proven to anyone. The fix is to pass Google’s proof on to our backend.',
+  ana:'The reception desk: it does not decide who you are, it just sends you to the people who can check.'},
+ credman:{k:'android',t:'Credential Manager',s:'GetGoogleIdOption + random nonce',
+  what:'Android’s modern sign-in API. It shows the Google account picker, talks to Google and gives the app a Google ID token. We also pass a random nonce with the request.',
+  why:'It is the recommended and safest way to sign in on Android. The nonce is a one-time value that ends up inside the token, so a stolen token cannot be replayed later.',
+  ana:'A built-in ID scanner: you pick your Google account and it brings back a signed ID card.'},
+ google:{k:'external',t:'Google Sign-In',s:'Identity provider',
+  what:'Google checks that the person really owns the account and signs a small token, the ID token, containing their sub (ID number), name, email and picture.',
+  why:'Dozzie never sees a Google password. We simply trust Google’s signature, and our backend can verify that signature with Google’s public keys.',
+  ana:'Google is the passport office and the ID token is a stamped passport.'},
+ idtoken:{k:'android',t:'Extract the ID token',s:'credential.idToken string',
+  what:'Reads the raw ID token string out of the Google credential object so it can be sent to the backend. In the current code the credential object is created and then thrown away.',
+  why:'Without the token string there is nothing to verify, so right now no one can prove who is signed in (audit finding C1). The token is kept in memory only, never saved.',
+  ana:'Taking the passport out of the envelope instead of binning the envelope.'},
+ backendStub:{k:'backend',t:'Dozzie backend',s:'Phase 2 · verifies the token and replies',
+  what:'Our FastAPI server. It receives the ID token, verifies it with Google’s keys and replies with Dozzie’s own tokens and the user’s profile.',
+  why:'Only a server we control can safely decide “this person is who they say they are”. The phone cannot be trusted to decide that for itself.',
+  ana:'The security guard who actually checks the passport.'},
+ secure:{k:'store',t:'SecureStorage',s:'EncryptedSharedPreferences · Keystore-backed',
+  what:'Encrypted storage for secrets: accessToken, refreshToken and accessTokenExpiresAt. Every value is encrypted with AES-256-GCM before it touches the disk.',
+  why:'Ordinary DataStore is a plain file. On a rooted phone anyone could read tokens out of it and impersonate the user (audit finding H1). Tokens must never be stored there.',
+  ana:'A safe built into the wall instead of a note left on the table.'},
+ keystore:{k:'security',t:'Android Keystore',s:'Hardware-backed AES-256-GCM key',
+  what:'A system vault that creates and holds the encryption key. The app can ask it to encrypt or decrypt, but can never read the key itself.',
+  why:'If the key lived in the app’s own files, encrypting the tokens would be pointless because the key would sit right next to the lock.',
+  ana:'The key to the safe is kept in a bank vault. The app can ask the vault to lock or unlock, but can never take the key home.'},
+ prefs:{k:'store',t:'AppPreferences',s:'DataStore · non-sensitive profile info',
+  what:'The existing DataStore. It keeps non-secret info: displayName, email, photoUrl and userId (the Google sub), plus normal app settings.',
+  why:'These values are shown in the UI and are not secret, so plain storage is fine. Keeping secrets out of it gives one simple rule: secrets go in SecureStorage, everything else goes here.',
+  ana:'A notice board anyone can read, next to the locked safe.'},
+ debug:{k:'android',t:'Debug bypass',s:'Debug builds only',
+  what:'A developer shortcut, only compiled in when BuildConfig.DEBUG is true. It fills in a stub profile so the app works without Google. Once the backend exists it must sign into a fixed test account.',
+  why:'It lets us test quickly, but once there is a backend the bypass must create a real session, otherwise backend authorisation could never be tested end to end (audit finding M1).',
+  ana:'A staff-only side door that still has to scan a real test badge.'},
+
+ app:{k:'android',t:'Dozzie app',s:'Android client',
+  what:'The phone app. It sends the Google ID token to the backend and later receives Dozzie’s tokens and the user profile.',
+  why:'It is the starting point of every request in this flow.',
+  ana:'The customer walking up to the counter.'},
+ authgoogle:{k:'backend',t:'POST /auth/google',s:'Sign-in endpoint',
+  what:'The backend endpoint that receives the Google ID token and the nonce from the app and starts the sign-in process.',
+  why:'It is the only place where a Google identity is turned into a Dozzie session, so it must be strict about what it accepts.',
+  ana:'The counter where you hand over your Google passport.'},
+ verifier:{k:'security',t:'Token verifier',s:'google-auth library',
+  what:'Checks that the ID token is genuine: the signature matches Google’s public key, the issuer (iss) is Google, the audience (aud) is our app, it has not expired (exp) and the nonce matches.',
+  why:'If any of these checks were skipped, an attacker could forge or replay a token and sign in as someone else (audit finding C1 and M3).',
+  ana:'A border officer checking the stamp, the country, the expiry date and that the passport is for this trip.'},
+ keys:{k:'external',t:'Google public keys',s:'Used to check signatures',
+  what:'Google publishes the public keys that match the private key it signs ID tokens with. Our library downloads and caches them.',
+  why:'A signature can only be checked with the matching public key. It lets us prove the token came from Google without ever talking to Google for each sign-in.',
+  ana:'The official stamp samples used to tell a real passport stamp from a fake.'},
+ userservice:{k:'backend',t:'User service',s:'Find or create the user by sub',
+  what:'Takes the verified identity (sub, name, email, picture) and finds the matching Dozzie user, or creates one the first time that person signs in.',
+  why:'This gives every person a stable Dozzie account. We key on sub, not email, because sub never changes while an email address can.',
+  ana:'The membership desk that either finds your card or issues you a new one.'},
+ users:{k:'store',t:'Users table',s:'One row per Google sub',
+  what:'The database table of Dozzie users: the Google sub, name, email, picture and when they joined.',
+  why:'Conversations, pet data and sessions all need to be tied to a user, and this table is where that identity lives (audit finding C3).',
+  ana:'The membership register.'},
+ issuer:{k:'backend',t:'Token issuer',s:'Access JWT (15 min) + refresh token (30 days)',
+  what:'Creates two tokens. The access token is a short-lived signed JWT (15 minutes). The refresh token is a long random secret (30 days) that is only ever stored as a hash.',
+  why:'Short-lived access tokens limit the damage if one leaks. The refresh token lets the phone get new ones quietly so users are not asked to sign in every 15 minutes.',
+  ana:'A day pass (access token) and a membership card (refresh token) used to get new day passes.'},
+ sessionsdb:{k:'store',t:'Sessions table',s:'Refresh-token hashes',
+  what:'Stores a hash (one-way fingerprint) of each refresh token with its user, expiry and whether it has been revoked.',
+  why:'This is what makes sign-out and remote revocation possible. If the table leaks, hashes cannot be turned back into usable tokens (audit finding C2).',
+  ana:'A list of valid membership-card fingerprints. Cross one out and that card stops working.'},
+ response:{k:'backend',t:'Response to the app',s:'accessToken, refreshToken, expiresAt, profile',
+  what:'The JSON reply to a successful sign-in: the access token, the refresh token, when the access token expires and the user’s profile.',
+  why:'The app needs the tokens for later requests and the profile to show the user’s name and picture.',
+  ana:'The envelope handed back to you with your day pass and card.'},
+ refresh:{k:'backend',t:'POST /auth/refresh',s:'Rotate the refresh token',
+  what:'Receives a refresh token, checks its hash in the Sessions table, then issues a new access token and a new refresh token, and invalidates the old one (rotation).',
+  why:'Rotation means a stolen old refresh token stops working after the real app refreshes, and reuse can be detected.',
+  ana:'Trading your old membership card for a fresh one every time you renew your day pass.'},
+ logout:{k:'backend',t:'POST /auth/logout',s:'Revoke the refresh token',
+  what:'Marks the current refresh token as revoked in the Sessions table so it can never be used again.',
+  why:'Signing out must really end the session on the server. Just clearing the phone is not enough if the token was copied (audit finding C2).',
+  ana:'Telling the club to cancel your card, not just throwing it in your own bin.'},
+ delacct:{k:'backend',t:'DELETE /auth/account',s:'Revoke all sessions, delete all data',
+  what:'Revokes every session of the user and deletes their user row, conversations and pet data.',
+  why:'Today deleteAll() only clears the phone, so server-side data and active sessions would live on (audit finding H3). Deleting an account has to be complete.',
+  ana:'Closing your account and shredding the file, not just removing the app.'},
+
+ screen:{k:'android',t:'App screen / ViewModel',s:'Chat, settings and others',
+  what:'Any part of the app that needs data from the backend, for example sending a chat message.',
+  why:'Screens should just ask for data. They should not have to know about tokens, expiry or refreshing.',
+  ana:'You ordering food without thinking about how the kitchen checks your booking.'},
+ retrofit:{k:'android',t:'Retrofit client',s:'Makes the HTTP calls',
+  what:'The library that turns Kotlin function calls into HTTP requests to the backend and parses the replies.',
+  why:'It gives the app one place where every network call passes through, which is where the auth interceptor plugs in.',
+  ana:'The delivery driver who carries every request to the backend.'},
+ interceptor:{k:'android',t:'Auth interceptor',s:'Adds the token · refreshes on 401',
+  what:'A small piece of code attached to Retrofit. It adds “Authorization: Bearer <accessToken>” to every request. If the backend answers 401 it calls /auth/refresh once, saves the new tokens and retries.',
+  why:'It makes tokens invisible to the rest of the app and keeps users signed in smoothly. If the refresh fails, it triggers the session-expired flow.',
+  ana:'A receptionist who clips your pass to every request and quietly renews it when it runs out.'},
+ api:{k:'backend',t:'Protected routes',s:'Chat, pet data and other endpoints',
+  what:'The backend endpoints that return or change a user’s data, such as conversations. Every one of them sits behind the JWT middleware and an ownership check.',
+  why:'These are what attackers want, so none of them may trust anything the client says about who it is.',
+  ana:'The rooms inside the building: every door checks your pass.'},
+ expired:{k:'android',t:'Session-expired handler',s:'Refresh failed → sign out',
+  what:'Runs when the refresh token is rejected (expired, revoked or reused). It clears the stored tokens and sends the user back to the sign-in screen.',
+  why:'Without it the app would keep failing silently. The user needs to know they have to sign in again.',
+  ana:'The usher who walks you back to reception when your card is no longer valid.'},
+ nonce:{k:'android',t:'Sign-in nonce',s:'Random value per sign-in attempt',
+  what:'The app generates a random value for each sign-in, passes it to Credential Manager and later sends the same value to the backend, which checks that it matches the one inside the ID token.',
+  why:'Without a nonce, a captured ID token could be replayed to sign in as someone else (audit finding M3).',
+  ana:'A one-time code word agreed before the meeting, which must appear on the passport.'},
+ signout:{k:'android',t:'Sign out',s:'Session manager',
+  what:'Runs when the user taps Sign out. It first tells the backend to revoke the session, then wipes the local tokens and profile.',
+  why:'A proper sign-out ends the session on both sides. Clearing only a local flag is not a real sign-out.',
+  ana:'Handing back your pass and having the desk cancel it.'},
+ clearlocal:{k:'android',t:'Clear local data',s:'SecureStorage + AppPreferences',
+  what:'Deletes the tokens from SecureStorage and the profile info from AppPreferences.',
+  why:'So no leftover credentials or personal info remain on the phone after sign-out.',
+  ana:'Emptying your pockets after handing in the pass.'},
+
+ req:{k:'android',t:'Incoming request',s:'Authorization: Bearer <access token>',
+  what:'Any API call from the app, carrying the access token in the Authorization header.',
+  why:'This is the only identity the backend ever trusts: the signed token, never a userId sent by the client.',
+  ana:'You arriving at the door holding your day pass.'},
+ ratelimit:{k:'security',t:'Rate limiting and validation',s:'Limits on /auth/* · input checks',
+  what:'Limits how many requests one client can make, especially on the /auth endpoints, and checks that input is well formed and not too large.',
+  why:'Stops password-style guessing, abuse and floods, and keeps bad input away from the rest of the code (audit finding M2 and Phase 4).',
+  ana:'A turnstile that lets people through one at a time and turns away anything odd.'},
+ jwt:{k:'security',t:'JWT middleware',s:'Verify signature + expiry',
+  what:'Runs before every protected route. It checks that the access token’s signature is valid and that it has not expired.',
+  why:'Every route needs this check, and doing it in one shared place stops anyone from forgetting it on a new endpoint.',
+  ana:'The guard at the main door who checks every pass before anyone gets in.'},
+ identity:{k:'backend',t:'Identity from the token',s:'user = token.sub',
+  what:'Once the token is valid, the backend reads who the user is from inside the token.',
+  why:'Never trust a userId sent in the request body or URL, because the client could write someone else’s ID there. The token is signed, so it can be trusted.',
+  ana:'Reading the name from the guard’s own sticker on your pass, not from what you say your name is.'},
+ handler:{k:'backend',t:'Route handler',s:'e.g. GET /conversations/{id}',
+  what:'The code that does the actual work for one endpoint, for example loading a conversation by its ID.',
+  why:'It receives the verified identity and must not return data until the ownership check has passed.',
+  ana:'The clerk who goes to fetch the file you asked for.'},
+ db:{k:'store',t:'Database',s:'Conversations, pet data, users',
+  what:'Where the backend’s data is stored, with each record carrying a userId.',
+  why:'Because each record has an owner, the backend can check ownership before returning it.',
+  ana:'The filing room, where every folder has a name on it.'},
+ ownership:{k:'security',t:'Ownership check',s:'resource.userId == token.sub',
+  what:'Compares the owner stored on the requested record with the user id from the token. They must match.',
+  why:'Without this, any signed-in user could read anyone else’s data just by changing an ID in the URL.',
+  ana:'The clerk checking that the name on the folder matches the name on your pass.'},
+ ok200:{k:'backend',t:'200 OK',s:'Return the user’s data',
+  what:'The request passed every check, so the backend returns the data.',
+  why:'This is the “happy path”. It only happens after all earlier checks succeed.',
+  ana:'The folder is handed over.'},
+ r401:{k:'security',t:'401 Unauthorized',s:'Missing, bad or expired token',
+  what:'Returned when the token is missing, forged or expired. The app’s interceptor reacts by trying a refresh.',
+  why:'A clear, generic answer that tells the app to refresh or sign in again without leaking details to attackers.',
+  ana:'“Sorry, your pass is not valid.”'},
+ r429:{k:'security',t:'429 Too many requests',s:'Rate limit hit',
+  what:'Returned when a client sends requests too quickly.',
+  why:'Protects the backend and makes guessing attacks too slow to be useful.',
+  ana:'“You are knocking too fast. Please wait.”'},
+ r403:{k:'security',t:'403 / 404',s:'Not your data',
+  what:'Returned when the record belongs to someone else. Using 404 can avoid even revealing that it exists.',
+  why:'Stops one user reading or changing another user’s data.',
+  ana:'“That folder is not yours.”'},
+ logpolicy:{k:'security',t:'Secure logging policy',s:'Never log tokens, sub or email',
+  what:'A rule for both the app and the backend: tokens, the Google sub and email addresses must never appear in logs.',
+  why:'Logs are copied around and read by many people and tools. A leaked token in a log is as bad as a leaked password (audit finding L2).',
+  ana:'Never write your PIN on the receipt.'},
+
+ revokeall:{k:'backend',t:'Revoke all sessions',s:'Every refresh token becomes invalid',
+  what:'Marks every session of the user as revoked so none of their devices can refresh or sign in with old tokens.',
+  why:'It must happen before the data is deleted so nobody can keep using the account while it is being removed.',
+  ana:'Cancelling every copy of your card at once.'},
+ wipe:{k:'backend',t:'Delete user data',s:'User row, conversations, pet data',
+  what:'Removes the user’s account row and everything linked to it: conversations, pet data and any remaining session records.',
+  why:'Users have the right to have their data deleted, and leftover data is a privacy risk.',
+  ana:'Shredding the whole file.'},
+ done:{k:'backend',t:'204 confirmation',s:'Backend says it worked',
+  what:'A “No Content” success response that tells the app the account is gone.',
+  why:'The app should only wipe its own data after the backend has confirmed, so nothing is half-deleted.',
+  ana:'The receipt proving the account is closed.'},
+ settingsdel:{k:'android',t:'Delete account',s:'Settings screen',
+  what:'The Delete account button in Settings. It calls DELETE /auth/account on the backend.',
+  why:'Gives users a proper way to remove their data, end to end.',
+  ana:'The “close my account” button.'},
+ wipelocal:{k:'android',t:'Wipe local storage',s:'SecureStorage, AppPreferences, chat history',
+  what:'Clears everything stored on the phone for this user: tokens, profile info and local chat history.',
+  why:'After the server confirms deletion, the phone must not keep anything personal either.',
+  ana:'Clearing out your own desk as well.'},
+ backsign:{k:'android',t:'Back to sign-in',s:'Fresh start',
+  what:'Navigates to the sign-in screen with no session left.',
+  why:'Leaves the app in a clean, signed-out state.',
+  ana:'Back to the front door.'},
+ sessionsui:{k:'android',t:'Active sessions screen',s:'Optional',
+  what:'An optional screen listing the devices or sessions currently signed in, with a button to remove one.',
+  why:'Lets a user kick out a lost phone without deleting the whole account.',
+  ana:'A list of every copy of your card with a “cancel” button next to each.'},
+ revokeone:{k:'backend',t:'Revoke one session',s:'Optional · targets a single session',
+  what:'Marks one chosen session as revoked in the Sessions table.',
+  why:'Remote sign-out for a single device.',
+  ana:'Cancelling just one card.'},
+ pinning:{k:'security',t:'Certificate pinning',s:'Later, once the domain is stable',
+  what:'The app only accepts the backend’s known certificate instead of any certificate the phone trusts.',
+  why:'Protects against someone intercepting traffic with a fake certificate. It is deferred because pinning to a domain that may still change would break the app (audit finding L1).',
+  ana:'Only opening the door for a visitor whose exact face you already know.'},
+ domain:{k:'backend',t:'Stable backend domain',s:'The final production address',
+  what:'The permanent address of the Dozzie backend.',
+  why:'Pinning only makes sense once this does not change.',
+  ana:'A permanent street address.'},
+ backoff:{k:'android',t:'Sign-in backoff',s:'Client slows repeated failures',
+  what:'If sign-in keeps failing, the app waits longer between attempts instead of retrying instantly.',
+  why:'Complements the server’s rate limiting and avoids hammering the backend (audit finding M2).',
+  ana:'Waiting longer between each knock.'},
+ sessionsvc:{k:'backend',t:'Session service',s:'/auth/refresh · /auth/logout',
+  what:'Creates, rotates and revokes sessions. It issues the access token and refresh token and records the refresh token’s hash.',
+  why:'It is the single place that decides whether a session is still alive.',
+  ana:'The membership desk that issues, renews and cancels cards.'},
+ retrofitlib:{k:'android',t:'Retrofit',s:'Android side · not part of the Python backend',
+  what:'The Android library that turns Kotlin function calls into HTTPS requests to the backend and reads the replies. It lives inside the phone app, not on the server.',
+  why:'It is how the app talks to FastAPI. It is also where the auth interceptor attaches the access token to every request.',
+  ana:'The delivery driver on the phone side who carries every request to the server.'},
+ uvicorn:{k:'backend',t:'Uvicorn',s:'Runs the FastAPI server',
+  what:'A fast web server process. It listens for incoming HTTP requests from the internet and hands each one to FastAPI.',
+  why:'FastAPI is only code. Something has to keep running, accept connections and pass requests in, and that is Uvicorn’s job.',
+  ana:'The front door and doorbell of the shop.'},
+ fastapi:{k:'backend',t:'FastAPI',s:'Endpoints and request handling',
+  what:'The Python framework where our endpoints live: /auth/google, /auth/refresh, /chat and so on. It routes each request to the right function and runs shared checks such as the JWT middleware.',
+  why:'It gives us a clean, fast way to define the API and keeps the rules (validation, auth) in one place instead of repeating them everywhere.',
+  ana:'The manager who decides which department handles each request.'},
+ pydantic:{k:'security',t:'Pydantic',s:'Validates incoming and outgoing data',
+  what:'Describes what each request and response must look like (types, required fields, lengths) and rejects anything that does not match, for example a chat message over 1,000 characters.',
+  why:'Bad or malicious input is stopped at the door, before it reaches any other code. It also makes sure replies never include fields we did not intend to send.',
+  ana:'A form checker who hands back any form that is incomplete or has nonsense in it.'},
+ googleauth:{k:'security',t:'Google Auth Library',s:'Verifies Google ID tokens',
+  what:'The official library that downloads Google’s public keys and checks an ID token’s signature, issuer, audience and expiry.',
+  why:'Verifying tokens is easy to get subtly wrong. Using Google’s own library avoids writing that security code ourselves.',
+  ana:'A trained border officer, so we do not have to train our own.'},
+ jwtlib:{k:'backend',t:'PyJWT + refresh tokens',s:'Dozzie sessions',
+  what:'PyJWT signs short-lived access tokens (JWT, 15 minutes) and creates long random refresh tokens (30 days) whose hashes are stored. It also verifies the access token on every request.',
+  why:'Together they give us sessions that expire quickly, can be renewed quietly and can be revoked from the server.',
+  ana:'A day pass plus a membership card that can be cancelled.'},
+ sqlalchemy:{k:'backend',t:'SQLAlchemy',s:'Python ↔ PostgreSQL',
+  what:'Lets Python code read and write database tables using Python objects and parameterised queries instead of hand-written SQL strings.',
+  why:'It keeps database code consistent and protects against SQL injection because values are never glued into query text.',
+  ana:'A translator between Python and the database.'},
+ postgres:{k:'store',t:'PostgreSQL',s:'Users, sessions, conversations',
+  what:'The database server that stores users (by Google sub), refresh-token hashes, conversations and other server-side data.',
+  why:'It is reliable, handles many users at once and keeps data safely on disk, with strong rules about what can be stored.',
+  ana:'The filing room with locks on every cabinet.'},
+ python:{k:'backend',t:'Python',s:'Packages tracked in requirements.txt',
+  what:'Every box here except Retrofit and PostgreSQL is Python code or a Python library running together as one backend program. The exact package versions are listed in requirements.txt so development and production run the same libraries.',
+  why:'One language keeps the backend simple to learn and change, and Python has strong libraries for web, data and AI work.',
+  ana:'The common language everyone on the server team speaks.'},
+ alembic:{k:'backend',t:'Alembic',s:'Database structure changes (migrations)',
+  what:'Keeps a versioned history of changes to the database structure, such as adding a table or a column, and applies them in order. It changes the structure, not the records inside.',
+  why:'It lets the local and production databases end up with exactly the same structure, and lets us change it safely later instead of editing tables by hand.',
+  ana:'Building plans for the filing room: every change is written down and can be repeated in any building.'},
+ envL:{k:'security',t:'Local settings',s:'.env file + python-dotenv',dash:true,
+  what:'Settings that change between environments live outside the code. Locally they are in a .env file loaded by python-dotenv: the database URL (local PostgreSQL), the JWT secret (a development secret), debug mode (on), the Android API URL (a local network address) and the AI API key (a development key).',
+  why:'The Python code never needs to know which environment it is in. It just reads the settings. Secrets stay out of the code and out of Git.',
+  ana:'The settings card pinned to each building. The staff and the rules are the same everywhere.'},
+ envP:{k:'security',t:'Production settings',s:'Environment variables (secrets)',
+  what:'The same settings with production values, supplied as environment variables on the host: the Neon connection string, a separate production JWT secret, debug mode off, the production HTTPS API URL and a production AI API key.',
+  why:'A development secret must never be used in production, and debug mode must be off, so the two environments use different values for the same names.',
+  ana:'A different settings card for the real shop, kept in the manager’s safe.'},
+ appL:{k:'android',t:'Android app (development)',s:'Emulator or your Redmi',
+  what:'The debug build of the app, talking to the backend on your computer using a local network address.',
+  why:'You can build and test every feature without paying for or deploying anything.',
+  ana:'Practising in the rehearsal room.'},
+ appP:{k:'android',t:'Android app (production)',s:'Release build · HTTPS only',
+  what:'The release build of the app. It is configured with the production HTTPS URL of the backend.',
+  why:'Real users only ever talk to the real backend over an encrypted connection.',
+  ana:'The live performance.'},
+ backL:{k:'backend',t:'FastAPI + Uvicorn (local)',s:'Python on your computer',
+  what:'The same backend code, running on your own computer with Uvicorn.',
+  why:'It is where the code is written and tested before anything goes live.',
+  ana:'The workshop.'},
+ dbL:{k:'store',t:'PostgreSQL (local)',s:'Test users and chats',
+  what:'A PostgreSQL database installed on your computer. It holds test accounts and test conversations.',
+  why:'You can reset it or break it freely without touching real users’ data.',
+  ana:'A practice filing cabinet.'},
+ render:{k:'external',t:'Render',s:'Hosts FastAPI + Uvicorn in production',
+  what:'A hosting provider (a candidate, not final) that runs the same FastAPI app with Uvicorn in the cloud and gives it a public HTTPS address.',
+  why:'Users need a backend that is always on and reachable, which a laptop cannot provide.',
+  ana:'Renting a shop on the high street.'},
+ neon:{k:'external',t:'Neon PostgreSQL',s:'Managed production database',
+  what:'A managed PostgreSQL service (a candidate, not final). It is the same PostgreSQL, but run and backed up by a provider instead of by you.',
+  why:'Real user data needs a database that is always available and backed up, and you should not have to run it yourself.',
+  ana:'A professional archive instead of a cupboard at home.'},
+ samecode:{k:'backend',t:'Same Dozzie code',s:'FastAPI · SQLAlchemy models · Alembic · API contracts',
+  what:'One codebase. It is not rewritten for production: the same code, models, migrations and API contracts are deployed. Only the settings change.',
+  why:'Two different systems would mean two sets of bugs. One backend that runs in two environments means what you tested is what you ship.',
+  ana:'The same recipe cooked in a home kitchen and in the restaurant.'},
+ migrate:{k:'backend',t:'Migrations',s:'Alembic structure + data migration',
+  what:'Two separate jobs. Alembic migrations copy changes to the database structure (tables and columns). Data migration moves the actual users, conversations and records, if there are any worth keeping. Backups and restoring from them should be tested before going live.',
+  why:'Having the right structure does not move the data, and moving the data does not create the structure. You need both, and you need to know a backup really restores.',
+  ana:'Building the new filing room (Alembic), then carrying the folders over (data migration).'},
+ cost:{k:'external',t:'Starting cost target',s:'About US$7/month (Render) · Neon free at first',
+  what:'An illustrative starting target: roughly US$7 a month for the Render backend, with Neon free to begin and everything else (Python libraries, FastAPI, PostgreSQL software) at no cost.',
+  why:'It helps decide when to pay: nothing is paid until deployment. It is not a guaranteed bill. AI usage, backups, a domain and taxes are separate, and provider limits must be verified before deployment.',
+  ana:'A rough budget, not an invoice.'},
+ chatdata:{k:'store',t:'Conversations and pet data',s:'Each record carries a userId',
+  what:'The user’s own data stored on the backend, such as conversations and pet state.',
+  why:'This is what the ownership check protects.',
+  ana:'The folders in the filing room.'}
+};
+
+const GLOSS={
+ idtoken:['ID token','A signed note from Google saying who just signed in. It is used once to prove identity to our backend.'],
+ sub:['Google sub','Google’s permanent ID number for a person. Unlike an email address it never changes, so Dozzie accounts are keyed on it.'],
+ nonce:['Nonce','A random value created per sign-in and baked into the ID token, so a stolen token cannot be replayed.'],
+ jwt:['JWT','JSON Web Token: a small signed piece of text. The backend can check its signature without looking anything up.'],
+ access:['Access token','Dozzie’s short-lived (15 minute) JWT sent with every API call.'],
+ refresh:['Refresh token','A long-lived (30 day) random secret used only to get a new access token. The backend stores just its hash.'],
+ hash:['Hash','A one-way fingerprint. If the database leaks, hashes cannot be turned back into working tokens.'],
+ keystore:['Keystore','Android’s vault for encryption keys. Apps can use keys but cannot read them.'],
+ rotation:['Rotation','Each refresh swaps the old refresh token for a new one, so a stolen old one stops working.'],
+ bearer:['Bearer header','“Authorization: Bearer <token>”, the standard way of sending an access token with a request.'],
+ pinning:['Certificate pinning','The app trusts only the backend’s own certificate, not every certificate on the phone.'],
+ migration:['Migration','A saved, versioned change to the database structure (add a table or column) that can be applied the same way in every environment.'],
+ orm:['ORM','A layer such as SQLAlchemy that lets Python code work with database tables as objects, instead of writing raw SQL.'],
+ validation:['Validation','Checking that incoming data has the right shape and size before using it.'],
+ ratelimit:['Rate limiting','Capping how many requests a client can make in a period, to stop abuse.']
+};
+
+/* ------------------------------------------------------------
+   DIAGRAMS
+   cols: x of each column · W: default node width · gap: space between rows
+   edge route: omitted = automatic; or (L)=>[points]
+   ------------------------------------------------------------ */
+const GRID={cols:[30,390,750,1110],W:210,gap:78,minH:88};
+
+const DIAGS=[
+/* ---------------- 0 · OVERALL ---------------- */
+{ id:'overall', top:'Start here', title:'Overall Architecture', full:'Overall Architecture',
+  summary:'The big picture: how a Google sign-in becomes a Dozzie session, and how every later request is checked. Follow the numbered arrows from 1 to 13.',
+  terms:['idtoken','sub','access','refresh','keystore','jwt'],
+  cols:[40,590,1100], W:330, gap:40, minH:80,
+  nodes:[
+   {id:'google',x:515,w:330,r:0},
+   {id:'signin',c:0,r:1},{id:'secure',c:0,r:2},{id:'prefs',c:0,r:3,s:'DataStore · name, email, photo, userId'},{id:'retrofit',c:0,r:4,s:'Auth interceptor · automatic refresh'},{id:'signout',c:0,r:6,t:'Session manager',s:'Sign out · session expired'},
+   {id:'authgoogle',c:1,r:1,t:'Google token verifier',s:'POST /auth/google · checks the ID token'},{id:'sessionsvc',c:1,r:2},{id:'ratelimit',c:1,r:3,t:'Rate limiting and secure logging',s:'Applies to every request (cross-cutting)',dash:true},{id:'jwt',c:1,r:4},{id:'api',c:1,r:5,s:'Ownership check on every resource'},
+   {id:'delacct',c:1,r:6},
+   {id:'users',c:2,r:1,w:220},{id:'sessionsdb',c:2,r:2,w:220},{id:'chatdata',c:2,r:5,w:220}
+  ],
+  groups:[
+   {label:'Android app',ids:['signin','secure','prefs','retrofit','signout']},
+   {label:'Dozzie backend (FastAPI)',ids:['authgoogle','sessionsvc','ratelimit','jwt','api','delacct']},
+   {label:'Dozzie database',ids:['users','sessionsdb','chatdata']}
+  ],
+  edges:[
+   {a:'signin',b:'google',both:true,label:'Sign in with Google',d:'The user taps Sign in. Credential Manager shows the Google account picker and Google answers with a signed ID token.',
+     route:L=>[L.p('signin','t',.9),[L.p('signin','t',.9)[0],L.cy('google')],L.p('google','l')],seg:1},
+   {a:'signin',b:'authgoogle',label:'Send ID token + nonce',d:'The app sends the ID token (and the random nonce it generated) to POST /auth/google. This step does not exist in the code today.'},
+   {a:'authgoogle',b:'google',label:'Verify with Google’s keys',d:'The backend checks the token’s signature using Google’s public keys. No password is involved.',
+     route:L=>[L.p('authgoogle','t',.9),[L.p('authgoogle','t',.9)[0],L.cy('google')],L.p('google','r')],seg:0,t:.3},
+   {a:'authgoogle',b:'users',label:'Find or create user (by sub)',d:'If the token is valid, the backend looks the user up by their Google sub and creates a new row the first time they sign in.'},
+   {a:'authgoogle',b:'sessionsvc',label:'Issue tokens',d:'The verified user is handed to the session service, which creates the access and refresh tokens.'},
+   {a:'sessionsvc',b:'sessionsdb',label:'Store refresh-token hash',d:'Only a hash of the refresh token is saved, together with its expiry, so it can be revoked later.'},
+   {a:'sessionsvc',b:'secure',label:'Tokens to the phone',d:'The response carries accessToken, refreshToken and expiresAt. The app saves them in SecureStorage, encrypted with a Keystore key.'},
+   {a:'sessionsvc',b:'prefs',label:'Profile info',d:'The response also carries the profile (name, email, photo, sub). It goes to AppPreferences because it is not secret.',
+     route:L=>[L.p('sessionsvc','l',.82),[480,L.p('sessionsvc','l',.82)[1]],[480,L.cy('prefs')],L.p('prefs','r')],seg:1},
+   {a:'retrofit',b:'jwt',label:'Bearer access token',d:'Every later API call carries “Authorization: Bearer <accessToken>”. On a 401 the app silently calls /auth/refresh and retries.'},
+   {a:'jwt',b:'api',label:'Verified user id',d:'If the signature and expiry are valid, the user id is read from the token (never from the request) and passed on.'},
+   {a:'api',b:'chatdata',label:'Only the owner’s data',d:'The route loads the record and checks that its userId equals the token’s user. Otherwise it answers 403 or 404.'},
+   {a:'signout',b:'delacct',label:'Sign out / delete account',d:'Sign out calls POST /auth/logout (revokes the refresh token). Delete account calls DELETE /auth/account. The phone wipes its local data afterwards.'},
+   {a:'delacct',b:null,label:'Wipe all user data',d:'Account deletion revokes every session and removes the user, their conversations and their pet data from the database.',
+     route:L=>{const g=L.group(2);const p=L.p('delacct','r');return [p,[g.cx,p[1]],[g.cx,g.y+g.h]]},seg:0}
+  ]},
+
+/* ---------------- 1 · PHASE 1 ---------------- */
+{ id:'p1', top:'Phase 1', title:'Android Token Capture & Secure Storage', full:'Phase 1 — Android Token Capture & Secure Storage',
+  summary:'Before any backend exists, the phone has to actually capture Google’s ID token and have a safe place to keep secrets. Today the token is created and thrown away, and everything lives in unencrypted DataStore.',
+  terms:['idtoken','nonce','keystore','hash'], ...GRID,
+  nodes:[
+   {id:'google',c:1,r:0},
+   {id:'signin',c:0,r:1},{id:'credman',c:1,r:1},{id:'idtoken',c:2,r:1},{id:'backendStub',c:3,r:1},
+   {id:'keystore',c:0,r:2},{id:'secure',c:1,r:2},{id:'debug',c:2,r:2},{id:'prefs',c:3,r:2}
+  ],
+  edges:[
+   {a:'signin',b:'credman',label:'Tap Sign in',d:'The user taps the Google button. The screen builds a sign-in request that includes a fresh random nonce.'},
+   {a:'credman',b:'google',both:true,label:'Pick account, get token',d:'Credential Manager shows the account picker and asks Google for an ID token. Google answers with a signed token.'},
+   {a:'credman',b:'idtoken',label:'Token comes back',d:'Credential Manager returns a credential object. Phase 1 reads the idToken string out of it instead of discarding it.'},
+   {a:'idtoken',b:'backendStub',label:'Send to backend',d:'In Phase 2 the token string is sent to the backend. It is held in memory only and never written to disk.'},
+   {a:'backendStub',b:'secure',label:'Tokens go in the safe',d:'When the backend replies, the access and refresh tokens are saved in SecureStorage. Nothing secret goes into DataStore.',
+     route:L=>{const s=L.p('backendStub','b',.2);return [s,[s[0],L.gy(1)],[L.p('secure','t')[0],L.gy(1)],L.p('secure','t')]},seg:1},
+   {a:'backendStub',b:'prefs',t:.8,label:'Profile goes on the board',d:'The profile (name, email, photo and the Google sub) goes into AppPreferences because it is shown in the UI and is not secret.'},
+   {a:'keystore',b:'secure',label:'Key protects the data',d:'EncryptedSharedPreferences asks the Keystore to encrypt and decrypt every value with a key the app can never read.'},
+   {a:'debug',b:'prefs',label:'Stub profile',dash:true,d:'In debug builds the bypass fills in a fake profile so the rest of the app works without Google.'},
+   {a:'debug',b:'secure',label:'Test session',dash:true,d:'Once the backend exists, the bypass signs into a fixed test account so the session stored here is real.'}
+  ]},
+
+/* ---------------- 2 · PHASE 2 ---------------- */
+{ id:'p2', top:'Phase 2', title:'Backend Authentication', full:'Phase 2 — Backend Authentication',
+  summary:'The backend verifies Google’s proof, finds or creates the Dozzie user and issues Dozzie’s own tokens. Four endpoints do the work: /auth/google, /auth/refresh, /auth/logout and DELETE /auth/account.',
+  terms:['idtoken','sub','jwt','refresh','hash','rotation'], ...GRID,
+  nodes:[
+   {id:'app',c:0,r:0},{id:'authgoogle',c:1,r:0},{id:'verifier',c:2,r:0},{id:'keys',c:3,r:0},
+   {id:'response',c:0,r:1},{id:'issuer',c:1,r:1},{id:'userservice',c:2,r:1},{id:'users',c:3,r:1},
+   {id:'delacct',c:0,r:2},{id:'sessionsdb',c:1,r:2},{id:'refresh',c:2,r:2},
+   {id:'logout',c:1,r:3}
+  ],
+  edges:[
+   {a:'app',b:'authgoogle',label:'ID token + nonce',d:'The app posts the Google ID token and the nonce it generated.'},
+   {a:'authgoogle',b:'verifier',label:'Verify the token',d:'The endpoint passes the token to the verifier before doing anything else.'},
+   {a:'verifier',b:'keys',both:true,label:'Fetch public keys',d:'The verifier downloads (and caches) Google’s public keys to check the signature.'},
+   {a:'verifier',b:'userservice',label:'Valid: identity',d:'Signature, issuer, audience, expiry and nonce all passed. The identity (sub, name, email, picture) is passed on.'},
+   {a:'userservice',b:'users',label:'Upsert by sub',d:'Update the existing user or insert a new one, keyed on the Google sub.'},
+   {a:'userservice',b:'issuer',label:'User id',d:'The user’s Dozzie id is handed to the token issuer.'},
+   {a:'issuer',b:'sessionsdb',label:'Save refresh hash',d:'Only the hash of the new refresh token is stored, along with the expiry. The real token is never stored.'},
+   {a:'issuer',b:'response',label:'Tokens + profile',d:'The access JWT (15 min) and refresh token (30 days) are put into the reply together with expiresAt and the profile.'},
+   {a:'response',b:'app',label:'Back to the phone',d:'The app receives the reply and stores the tokens in SecureStorage and the profile in AppPreferences.'},
+   {a:'refresh',b:'sessionsdb',label:'Swap old hash for new',d:'The presented refresh token is looked up by hash. If valid it is replaced by a new one (rotation) and a new access token is issued.'},
+   {a:'delacct',b:'sessionsdb',label:'Revoke all sessions',d:'Account deletion first revokes every session of the user, then deletes their data.'},
+   {a:'logout',b:'sessionsdb',label:'Revoke this session',d:'Marks the current refresh token as revoked so it can never be used again.'}
+  ]},
+
+/* ---------------- 3 · PHASE 3 ---------------- */
+{ id:'p3', top:'Phase 3', title:'Android Session Lifecycle', full:'Phase 3 — Android Session Lifecycle',
+  summary:'How the phone uses its tokens day to day: attach them to every request, refresh quietly when they expire, and handle sign-out or a session that can no longer be saved.',
+  terms:['bearer','access','refresh','rotation','nonce'], ...GRID,
+  nodes:[
+   {id:'screen',c:0,r:0},{id:'retrofit',c:1,r:0},{id:'interceptor',c:2,r:0},{id:'api',c:3,r:0},
+   {id:'secure',c:2,r:1},{id:'refresh',c:3,r:1},
+   {id:'nonce',c:1,r:2},{id:'signin',c:2,r:2,t:'Sign-in screen'},{id:'expired',c:3,r:2},
+   {id:'signout',c:0,r:3},{id:'logout',c:1,r:3},{id:'clearlocal',c:2,r:3}
+  ],
+  edges:[
+   {a:'screen',b:'retrofit',label:'API call',d:'A screen asks for data, for example sending a chat message. It knows nothing about tokens.'},
+   {a:'retrofit',b:'interceptor',label:'Every request',d:'Every request passes through the auth interceptor before it leaves the phone.'},
+   {a:'interceptor',b:'api',label:'Bearer token',route:L=>[L.p('interceptor','r',.3),L.p('api','l',.3)],d:'The interceptor adds “Authorization: Bearer <accessToken>” and the request goes to the backend.'},
+   {a:'api',b:'interceptor',label:'401 if expired',route:L=>[L.p('api','l',.74),L.p('interceptor','r',.74)],d:'If the access token has expired (every 15 minutes) the backend answers 401 Unauthorized.'},
+   {a:'interceptor',b:'secure',label:'Reads tokens',route:L=>[L.p('interceptor','b',.3),L.p('secure','t',.3)],d:'The interceptor reads the current access and refresh tokens from SecureStorage.'},
+   {a:'interceptor',b:'refresh',label:'POST /auth/refresh',route:L=>{const s=L.p('interceptor','b',.82);return [s,[s[0],L.gy(0)],[L.p('refresh','t')[0],L.gy(0)],L.p('refresh','t')]},seg:1,d:'On a 401 the interceptor calls /auth/refresh once with the refresh token, then retries the original request.'},
+   {a:'refresh',b:'secure',label:'New tokens saved',d:'The backend returns a new access token and a new (rotated) refresh token. Both are saved to SecureStorage.'},
+   {a:'refresh',b:'expired',dash:true,label:'Refresh fails',d:'If the refresh token is expired, revoked or already used, the refresh is rejected.'},
+   {a:'expired',b:'signin',label:'Back to sign-in',d:'The handler clears the stored tokens and navigates to the sign-in screen so the user can sign in again.'},
+   {a:'nonce',b:'signin',label:'Sent with ID token',d:'Each sign-in generates a fresh random nonce. It is sent to the backend with the ID token and must match the one inside it.'},
+   {a:'signout',b:'logout',label:'Tell the backend',d:'Sign out first calls POST /auth/logout so the refresh token is revoked on the server.'},
+   {a:'logout',b:'clearlocal',label:'Then wipe locally',d:'After the server has revoked the session, the phone wipes its tokens and profile info.'},
+   {a:'clearlocal',b:'signin',label:'Return to sign-in',d:'With nothing stored, the app lands on the sign-in screen.'}
+  ]},
+
+/* ---------------- 4 · PHASE 4 ---------------- */
+{ id:'p4', top:'Phase 4', title:'Backend Authorisation', full:'Phase 4 — Backend Authorisation',
+  summary:'How the backend decides every request: slow down abuse, check the token, take the identity from the token (never from the client) and make sure the data really belongs to that user.',
+  terms:['jwt','bearer','ratelimit','sub'], ...GRID,
+  nodes:[
+   {id:'req',c:0,r:0},{id:'ratelimit',c:1,r:0},{id:'jwt',c:2,r:0},{id:'identity',c:3,r:0},
+   {id:'r429',c:1,r:1},{id:'r401',c:2,r:1},{id:'handler',c:3,r:1},
+   {id:'ok200',c:1,r:2},{id:'ownership',c:2,r:2},{id:'db',c:3,r:2},
+   {id:'logpolicy',c:0,r:3,dash:true},{id:'r403',c:2,r:3}
+  ],
+  edges:[
+   {a:'req',b:'ratelimit',label:'Request arrives',d:'The request arrives with its Bearer access token.'},
+   {a:'ratelimit',b:'jwt',label:'Allowed',d:'Not too many requests and the input is well formed, so it moves on.'},
+   {a:'jwt',b:'identity',label:'Token is valid',d:'The signature and expiry check out.'},
+   {a:'identity',b:'handler',label:'user = token.sub',d:'The handler receives the user id taken from the token. It never reads a userId from the request.'},
+   {a:'ratelimit',b:'r429',dash:true,label:'Too many',d:'Too many requests from this client, so the backend answers 429.'},
+   {a:'jwt',b:'r401',dash:true,label:'Bad or expired',d:'The token is missing, forged or expired, so the backend answers 401. The app will try to refresh.'},
+   {a:'handler',b:'db',label:'Fetch by id',d:'The handler asks the database for the requested record (for example one conversation).'},
+   {a:'db',b:'ownership',label:'Owner id returned',d:'The record comes back with the userId of its owner.'},
+   {a:'ownership',b:'ok200',label:'Match: 200 OK',d:'The owner equals the token’s user, so the data is returned.'},
+   {a:'ownership',b:'r403',dash:true,label:'No match',d:'The owner is someone else, so the backend answers 403 (or 404) and returns nothing.'}
+  ]},
+
+/* ---------------- 5 · PHASE 5 ---------------- */
+{ id:'p5', top:'Phase 5', title:'Security Hardening', full:'Phase 5 — Security Hardening',
+  summary:'The finishing touches: delete an account properly from phone to server, let users manage their sessions, protect the connection with certificate pinning, and slow attackers down.',
+  terms:['pinning','ratelimit','hash'], ...GRID,
+  nodes:[
+   {id:'settingsdel',c:0,r:0},{id:'delacct',c:1,r:0},{id:'revokeall',c:2,r:0},{id:'wipe',c:3,r:0},
+   {id:'backsign',c:1,r:1},{id:'wipelocal',c:2,r:1},{id:'done',c:3,r:1},
+   {id:'sessionsui',c:0,r:2,dash:true},{id:'revokeone',c:1,r:2,dash:true},{id:'pinning',c:2,r:2,dash:true},{id:'domain',c:3,r:2},
+   {id:'backoff',c:0,r:3},{id:'ratelimit',c:1,r:3,t:'Server rate limiting'},{id:'logpolicy',c:2,r:3,dash:true}
+  ],
+  edges:[
+   {a:'settingsdel',b:'delacct',label:'Tap Delete',d:'The user confirms in Settings and the app calls DELETE /auth/account.'},
+   {a:'delacct',b:'revokeall',label:'Sessions first',d:'Every session of the user is revoked so no device can keep using the account.'},
+   {a:'revokeall',b:'wipe',label:'Then the data',d:'The user row, conversations and pet data are deleted.'},
+   {a:'wipe',b:'done',label:'Success',d:'The backend replies 204 to say everything has been removed.'},
+   {a:'done',b:'wipelocal',label:'App wipes itself',d:'Only after the backend confirms does the app clear SecureStorage, AppPreferences and local chat history.'},
+   {a:'wipelocal',b:'backsign',label:'Signed out',d:'The user lands on the sign-in screen with nothing left behind.'},
+   {a:'sessionsui',b:'revokeone',dash:true,label:'Remove a device',d:'Optional: the user picks one session and the backend revokes only that one.'},
+   {a:'pinning',b:'domain',dash:true,label:'Trust our certificate only',d:'Later, once the domain is final, the app accepts only the backend’s own certificate.'},
+   {a:'backoff',b:'ratelimit',label:'Slow attackers down',d:'The app waits longer between failed attempts while the server enforces hard limits.'}
+  ]}
+,
+
+/* ---------------- 6 · BACKEND STACK ---------------- */
+{ id:'stack', top:'Tech', title:'Backend Stack', full:'Backend Stack',
+  summary:'The technologies behind the backend and how a request moves through them. Python, FastAPI, Uvicorn, Pydantic, PyJWT, SQLAlchemy, Alembic and PostgreSQL make up the server. Retrofit is on the Android side, not the backend.',
+  terms:['jwt','refresh','hash','orm','migration','validation'], ...GRID,
+  nodes:[
+   {id:'retrofitlib',c:0,r:0},{id:'uvicorn',c:1,r:0},{id:'fastapi',c:2,r:0},{id:'pydantic',c:3,r:0},
+   {id:'googleauth',c:1,r:1},{id:'sqlalchemy',c:2,r:1},{id:'jwtlib',c:3,r:1},
+   {id:'python',c:0,r:2,dash:true},{id:'envL',c:1,r:2,t:'Configuration',s:'.env locally · environment variables in production',dash:true},{id:'postgres',c:2,r:2},
+   {id:'alembic',c:2,r:3}
+  ],
+  edges:[
+   {a:'retrofitlib',b:'uvicorn',label:'HTTPS request',d:'The Android app sends the request over the internet using Retrofit. Retrofit is on the phone, not on the server.'},
+   {a:'uvicorn',b:'fastapi',label:'Passes it on',d:'Uvicorn accepts the connection and hands the request to the FastAPI app.'},
+   {a:'fastapi',b:'pydantic',label:'Validate the data',d:'Pydantic checks the request body (types, required fields, lengths) and rejects anything invalid. It also shapes the reply that goes back.'},
+   {a:'fastapi',b:'googleauth',label:'Verify the Google ID token',route:L=>{const s=L.p('fastapi','b',.15);return [s,[s[0],L.gy(0)],[L.p('googleauth','t')[0],L.gy(0)],L.p('googleauth','t')]},seg:1,d:'On POST /auth/google, FastAPI passes the ID token to the Google Auth Library, which checks the signature, issuer, audience, expiry and nonce.'},
+   {a:'fastapi',b:'sqlalchemy',t:.8,label:'Read and write data',d:'Endpoints use SQLAlchemy to load or save users, sessions and conversations.'},
+   {a:'fastapi',b:'jwtlib',label:'Issue and check tokens',route:L=>{const s=L.p('fastapi','b',.85);return [s,[s[0],L.gy(0)],[L.p('jwtlib','t')[0],L.gy(0)],L.p('jwtlib','t')]},seg:1,d:'After a valid sign-in FastAPI issues an access JWT and a refresh token. On every protected request it verifies the access token.'},
+   {a:'sqlalchemy',b:'postgres',label:'SQL queries',d:'SQLAlchemy turns Python calls into safe, parameterised SQL and sends them to PostgreSQL.'},
+   {a:'alembic',b:'postgres',label:'Create and change tables',d:'Alembic applies versioned changes to the database structure so every environment ends up with the same tables.'},
+   {a:'jwtlib',b:'postgres',label:'Refresh-token hashes',route:L=>{const t=L.p('jwtlib','b');return [t,[t[0],L.cy('postgres')],L.p('postgres','r')]},seg:0,d:'Only a hash of each refresh token is saved in PostgreSQL, so sessions can be revoked and a leaked database cannot be used to sign in.'}
+  ]},
+
+/* ---------------- 7 · LOCAL vs PRODUCTION ---------------- */
+{ id:'env', top:'Deploy', title:'Local vs Production', full:'Local Development vs Production',
+  summary:'One Dozzie backend that runs in two environments. Python, FastAPI, Uvicorn, SQLAlchemy, Alembic, PyJWT and the Google Auth Library are identical. Only where they run and their settings change. Local costs nothing; production is paid only when ready.',
+  terms:['migration','hash','orm'], ...GRID, gap:104,
+  nodes:[
+   {id:'appL',c:0,r:0},{id:'backL',c:1,r:0},{id:'dbL',c:2,r:0},{id:'envL',c:3,r:0},
+   {id:'samecode',c:1,r:1},{id:'migrate',c:2,r:1},{id:'cost',c:3,r:1},
+   {id:'appP',c:0,r:2},{id:'render',c:1,r:2},{id:'neon',c:2,r:2},{id:'envP',c:3,r:2}
+  ],
+  groups:[
+   {label:'Local development · RM0 target',ids:['appL','backL','dbL','envL']},
+   {label:'Production · pay when ready',ids:['appP','render','neon','envP']}
+  ],
+  edges:[
+   {a:'appL',b:'backL',label:'Local network address',d:'In development the app calls the backend on your computer using its local network address.'},
+   {a:'backL',b:'dbL',label:'SQLAlchemy queries',d:'The backend reads and writes a local PostgreSQL database.'},
+   {a:'backL',b:'samecode',label:'This exact code',d:'What you build and test locally is the code that gets deployed. Nothing is rewritten for production.'},
+   {a:'samecode',b:'render',label:'Deploy the same code',d:'The same code is deployed to the host. Only the configuration changes.'},
+   {a:'dbL',b:'migrate',label:'Structure and data',d:'Alembic migrations carry the database structure. A separate data migration carries real records, if you want to keep any.'},
+   {a:'migrate',b:'neon',label:'Test the restore first',d:'Migrations are applied to the production database. Backups and restoring from them are tested before going live.'},
+   {a:'appP',b:'render',label:'Production HTTPS URL',d:'In production the release app calls the backend through its public HTTPS address.'},
+   {a:'render',b:'neon',label:'SQLAlchemy queries',d:'The same SQLAlchemy models talk to the managed production database.'}
+  ]}
+];
+
+/* ============================================================
+   RENDERING
+   ============================================================ */
+const NS='http://www.w3.org/2000/svg';
+const FAM='system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+const $=id=>document.getElementById(id);
+const svg=$('svg'), vp=$('vp'), stage=$('stage'), panel=$('panel'), panelBody=$('panelBody');
+const mctx=document.createElement('canvas').getContext('2d');
+const REDUCE=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function el(name,attrs,parent){const e=document.createElementNS(NS,name);if(attrs)for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+function h(tag,attrs,...kids){const e=document.createElement(tag);if(attrs)for(const k in attrs){if(k==='class')e.className=attrs[k];else if(k.startsWith('on'))e.addEventListener(k.slice(2),attrs[k]);else e.setAttribute(k,attrs[k])}
+  for(const c of kids.flat()){if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(c))}return e}
+function measure(text,font){mctx.font=font;return mctx.measureText(text).width}
+function wrap(text,font,maxW){
+  const words=String(text).split(/\s+/),lines=[];let cur='';
+  for(const w of words){const t=cur?cur+' '+w:w;if(!cur||measure(t,font)<=maxW)cur=t;else{lines.push(cur);cur=w}}
+  if(cur)lines.push(cur);return lines;
+}
+const F_TTL='650 14.5px '+FAM, F_SUB='400 12.5px '+FAM, F_LBL='400 12.5px '+FAM;
+
+/* ---------- layout ---------- */
+function layout(D){
+  const L={nodes:{},rows:{},D};
+  const rowsSet=[...new Set(D.nodes.map(n=>n.r))].sort((a,b)=>a-b);
+  // measure each node
+  for(const n of D.nodes){
+    const c=C[n.id];n.k=c.k;n.t=n.t||c.t;n.s=n.s||c.s;n.w=n.w||D.W;if(n.dash==null&&c.dash)n.dash=true;
+    const inner=n.w-34;
+    n.tl=wrap(n.t,F_TTL,inner*0.97);n.sl=wrap(n.s,F_SUB,inner*0.97);
+    n.need=11+12+6+n.tl.length*18+3+n.sl.length*16+13;
+  }
+  const rowH={};
+  for(const r of rowsSet)rowH[r]=Math.max(D.minH,...D.nodes.filter(n=>n.r===r).map(n=>n.need));
+  const top=44;let y=top;const rowTop={};
+  for(let r=rowsSet[0];r<=rowsSet[rowsSet.length-1];r++){
+    if(rowH[r]==null)rowH[r]=0;
+    rowTop[r]=y;y+=rowH[r]+(rowH[r]?D.gap:0);
+  }
+  for(const n of D.nodes){
+    n.x=n.x!=null?n.x:D.cols[n.c];n.y=rowTop[n.r];n.h=rowH[n.r];
+    L.nodes[n.id]=n;
+  }
+  L.rowTop=rowTop;L.rowH=rowH;L.D=D;
+  L.p=(id,side,t=.5)=>{const n=L.nodes[id];
+    return side==='l'?[n.x,n.y+n.h*t]:side==='r'?[n.x+n.w,n.y+n.h*t]:side==='t'?[n.x+n.w*t,n.y]:[n.x+n.w*t,n.y+n.h]};
+  L.cy=id=>L.nodes[id].y+L.nodes[id].h/2;
+  L.gy=r=>rowTop[r]+rowH[r]+D.gap/2;
+  // groups
+  L.groups=(D.groups||[]).map(g=>{
+    const ns=g.ids.map(i=>L.nodes[i]);
+    const x1=Math.min(...ns.map(n=>n.x))-34,x2=Math.max(...ns.map(n=>n.x+n.w))+34;
+    const y1=Math.min(...ns.map(n=>n.y))-44,y2=Math.max(...ns.map(n=>n.y+n.h))+30;
+    return {label:g.label,x:x1,y:y1,w:x2-x1,h:y2-y1,cx:(x1+x2)/2};
+  });
+  L.group=i=>L.groups[i];
+  return L;
+}
+
+/* ---------- edges ---------- */
+function autoRoute(L,e){
+  const a=L.nodes[e.a],b=L.nodes[e.b];
+  if(a.r===b.r)return a.x<b.x?[L.p(e.a,'r'),L.p(e.b,'l')]:[L.p(e.a,'l'),L.p(e.b,'r')];
+  if(a.c===b.c||Math.abs(a.x-b.x)<5)return a.y<b.y?[L.p(e.a,'b'),L.p(e.b,'t')]:[L.p(e.a,'t'),L.p(e.b,'b')];
+  return [L.p(e.a,'r'),L.p(e.b,'l')];
+}
+function roundedPath(pts,r){
+  let d=`M${pts[0][0]} ${pts[0][1]}`;
+  for(let i=1;i<pts.length-1;i++){
+    const p0=pts[i-1],p1=pts[i],p2=pts[i+1];
+    const v1=[p0[0]-p1[0],p0[1]-p1[1]],v2=[p2[0]-p1[0],p2[1]-p1[1]];
+    const l1=Math.hypot(...v1),l2=Math.hypot(...v2),rr=Math.min(r,l1/2,l2/2);
+    const a=[p1[0]+v1[0]/l1*rr,p1[1]+v1[1]/l1*rr],b=[p1[0]+v2[0]/l2*rr,p1[1]+v2[1]/l2*rr];
+    d+=` L${a[0]} ${a[1]} Q${p1[0]} ${p1[1]} ${b[0]} ${b[1]}`;
+  }
+  const last=pts[pts.length-1];d+=` L${last[0]} ${last[1]}`;return d;
+}
+
+let D=null,L=null,selected=null,tabIndex=0;
+const nodeEls={},edgeEls=[];
+
+function build(i){
+  D=DIAGS[i];L=layout(D);selected=null;
+  vp.textContent='';for(const k in nodeEls)delete nodeEls[k];edgeEls.length=0;
+  const gG=el('g',{},vp),gN=el('g',{},vp),gE=el('g',{},vp);
+  L.groups.forEach(g=>{const e=el('g',{class:'group'},gG);el('rect',{x:g.x,y:g.y,width:g.w,height:g.h,rx:18},e);const t=el('text',{x:g.x+18,y:g.y+26},e);t.textContent=g.label});
+  // edges
+  let num=0;const labelBoxes=[];
+  D.edges.forEach((e,idx)=>{
+    e.n=++num;
+    const pts=(e.route?e.route(L):autoRoute(L,e)).filter(Boolean);
+    e.pts=pts;
+    const g=el('g',{class:'edge'+(e.dash?' dash':''),tabindex:0,role:'button','aria-label':`Step ${e.n}: ${e.label}`,'data-edge':idx},gE);
+    const path=el('path',{class:'line',d:roundedPath(pts,10),'marker-end':'url(#arr)'},g);
+    if(e.both)path.setAttribute('marker-start','url(#arr)');
+    el('path',{class:'hit',d:roundedPath(pts,10)},g);
+    // label placement
+    let best=0,bl=-1;const segs=[];
+    for(let s=0;s<pts.length-1;s++){const len=Math.hypot(pts[s+1][0]-pts[s][0],pts[s+1][1]-pts[s][1]);segs.push(len);if(len>bl){bl=len;best=s}}
+    const si=e.seg!=null?e.seg:best;const A=pts[si],B=pts[si+1],t=e.t!=null?e.t:.5;
+    const cx=A[0]+(B[0]-A[0])*t,cy=A[1]+(B[1]-A[1])*t;
+    const horiz=Math.abs(B[1]-A[1])<Math.abs(B[0]-A[0]);
+    const maxW=e.maxW||(horiz?Math.min(190,segs[si]-18):190);
+    const lines=wrap(e.label,F_LBL,Math.max(70,maxW-38));
+    const tw=Math.max(...lines.map(l=>measure(l,F_LBL)));
+    const ph=Math.max(24,lines.length*15+9),pw=tw+14+24;
+    const px=cx-pw/2,py=cy-ph/2;
+    const lg=el('g',{class:'lbl-g'},g);
+    el('rect',{class:'pill',x:px,y:py,width:pw,height:ph,rx:ph/2>11?11:ph/2},lg);
+    el('circle',{class:'num',cx:px+13,cy:cy,r:8},lg);
+    const nt=el('text',{class:'numt',x:px+13,y:cy+3.5,'text-anchor':'middle'},lg);nt.textContent=e.n;
+    const tx=el('text',{class:'lbl',x:px+27,y:cy-(lines.length-1)*7.5+4.4},lg);
+    lines.forEach((ln,li)=>{const ts=el('tspan',{x:px+27,dy:li?15:0},tx);ts.textContent=ln});
+    e.box={x:px,y:py,w:pw,h:ph};
+    edgeEls.push(g);
+    g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectEdge(idx,true)}});
+  });
+  // nodes
+  D.nodes.forEach(n=>{
+    const g=el('g',{class:`node k-${n.k}`+(n.dash?' dashed':''),tabindex:0,role:'button','aria-label':`${n.t}. ${n.s}`,'data-node':n.id},gN);
+    el('rect',{class:'box',x:n.x,y:n.y,width:n.w,height:n.h,rx:11},g);
+    el('rect',{class:'acc',x:n.x+10,y:n.y+12,width:3.5,height:n.h-24,rx:1.75},g);
+    const tag=el('text',{class:'tag',x:n.x+24,y:n.y+21},g);tag.textContent=KINDS[n.k].replace(' (FastAPI)','').replace(' (external)','');
+    let yy=n.y+21+6;
+    const tt=el('text',{class:'ttl',x:n.x+24,y:yy+14},g);
+    n.tl.forEach((ln,i)=>{const s=el('tspan',{x:n.x+24,dy:i?18:0},tt);s.textContent=ln});
+    yy+=14+(n.tl.length-1)*18+4;
+    const st=el('text',{class:'sub',x:n.x+24,y:yy+12},g);
+    n.sl.forEach((ln,i)=>{const s=el('tspan',{x:n.x+24,dy:i?16:0},st);s.textContent=ln});
+    nodeEls[n.id]=g;
+    g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectNode(n.id,true)}});
+  });
+  // bounds
+  let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
+  const add=(x,y,w,h)=>{x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x+w);y2=Math.max(y2,y+h)};
+  D.nodes.forEach(n=>add(n.x,n.y,n.w,n.h));L.groups.forEach(g=>add(g.x,g.y,g.w,g.h));D.edges.forEach(e=>add(e.box.x,e.box.y,e.box.w,e.box.h));
+  L.bounds={x:x1-24,y:y1-24,w:x2-x1+48,h:y2-y1+48};
+  svg.classList.remove('hasSel');
+}
+
+/* ---------- selection & panel ---------- */
+function clearSel(){
+  svg.classList.remove('hasSel');
+  document.querySelectorAll('.sel,.rel').forEach(e=>e.classList.remove('sel','rel'));
+  edgeEls.forEach(g=>{g.querySelector('.line').setAttribute('marker-end','url(#arr)');if(D.edges[+g.dataset.edge].both)g.querySelector('.line').setAttribute('marker-start','url(#arr)')});
+}
+function hiEdge(g,on){const p=g.querySelector('.line');const m=on?'url(#arrH)':'url(#arr)';p.setAttribute('marker-end',m);if(D.edges[+g.dataset.edge].both)p.setAttribute('marker-start',m)}
+function selectNode(id,fromList){
+  clearSel();selected={type:'node',id};
+  svg.classList.add('hasSel');nodeEls[id].classList.add('sel');
+  D.edges.forEach((e,i)=>{if(e.a===id||e.b===id){edgeEls[i].classList.add('rel');hiEdge(edgeEls[i],true);[e.a,e.b].forEach(o=>{if(o&&o!==id&&nodeEls[o])nodeEls[o].classList.add('rel')})}});
+  renderNode(id);openPanel();reveal(L.nodes[id]);
+}
+function selectEdge(i,fromList){
+  clearSel();selected={type:'edge',i};const e=D.edges[i];
+  svg.classList.add('hasSel');edgeEls[i].classList.add('sel');hiEdge(edgeEls[i],true);
+  [e.a,e.b].forEach(o=>{if(o&&nodeEls[o])nodeEls[o].classList.add('rel')});
+  renderEdge(i);openPanel();
+  const bx=e.box;reveal({x:bx.x-60,y:bx.y-40,w:bx.w+120,h:bx.h+80});
+}
+function deselect(){clearSel();selected=null;renderOverview();if(isMobile())closePanel()}
+const isMobile=()=>matchMedia('(max-width:980px)').matches;
+function openPanel(){if(isMobile())panel.classList.add('open');panel.scrollTop=0}
+function closePanel(){panel.classList.remove('open')}
+
+function put(...kids){panelBody.append(...kids.flat(2).filter(x=>x!=null))}
+function nameOf(id){return id?(L.nodes[id].t):'the database'}
+function phasesUsing(id){return DIAGS.map((d,i)=>d.nodes.some(n=>n.id===id)?(i===0?'Overview':i===6?'Backend stack':i===7?'Deployment':'Phase '+i):null).filter(Boolean)}
+
+function renderOverview(){
+  panelBody.textContent='';
+  put(
+    h('div',{class:'chips'},h('span',{class:'chip'},D.top)),
+    h('h2',{},D.full),
+    h('p',{class:'sub'},D.summary),
+    h('p',{class:'howto'},'Tap or click any box for what it does, why it is needed and who it talks to. Tap a numbered arrow label to explain that step. Scroll or pinch to zoom, drag to pan, and use Fit to see everything.'),
+    h('h3',{},'Walkthrough'),
+    h('ol',{class:'steps'},D.edges.map((e,i)=>h('li',{},h('button',{type:'button',onclick:()=>selectEdge(i,true)},h('span',{class:'n'},e.n),h('span',{},e.label))))),
+    h('h3',{},'Components in this view'),
+    h('div',{class:'comp'},D.nodes.map(n=>h('button',{type:'button',onclick:()=>selectNode(n.id,true)},n.t))),
+    h('h3',{},'Plain-English glossary'),
+    D.terms.map(k=>h('details',{},h('summary',{},GLOSS[k][0]),h('p',{},GLOSS[k][1])))
+  );
+  panel.scrollTop=0;
+}
+function renderNode(id){
+  const n=L.nodes[id],c=C[id];
+  const outs=[],ins=[];
+  D.edges.forEach((e,i)=>{if(e.a===id)outs.push([e,i]);if(e.b===id)ins.push([e,i])});
+  const link=(dir,other,e,i)=>h('li',{},h('button',{type:'button',onclick:()=>other&&nodeEls[other]?selectNode(other,true):selectEdge(i,true)},
+    h('span',{class:'dir'},dir),h('span',{class:'who'},other?nameOf(other):'The database'),' — step '+e.n+': '+e.label));
+  panelBody.textContent='';
+  put(
+    h('button',{class:'back',type:'button',onclick:deselect},'← Back to overview'),
+    h('div',{class:'chips'},h('span',{class:'chip k-'+n.k},KINDS[n.k]),...phasesUsing(id).map(p=>h('span',{class:'chip'},p))),
+    h('h2',{},n.t),h('p',{class:'sub'},n.s),
+    h('h3',{},'What it does'),h('p',{},c.what),
+    h('h3',{},'Why it is needed'),h('p',{},c.why),
+    h('div',{class:'ana'},h('b',{},'In plain English'),c.ana),
+    (outs.length||ins.length)?h('h3',{},'How it talks to other components'):null,
+    outs.length?h('ul',{class:'links'},outs.map(([e,i])=>link('Sends to',e.b,e,i))):null,
+    ins.length?h('ul',{class:'links',style:'margin-top:6px'},ins.map(([e,i])=>link('Receives from',e.a,e,i))):null
+  );
+  panel.scrollTop=0;
+}
+function renderEdge(i){
+  const e=D.edges[i];
+  panelBody.textContent='';
+  put(
+    h('button',{class:'back',type:'button',onclick:deselect},'← Back to overview'),
+    h('div',{class:'chips'},h('span',{class:'chip'},'Step '+e.n)),
+    h('h2',{},e.label),
+    h('p',{class:'sub'},(e.a?nameOf(e.a):'')+(e.both?' ⇄ ':' → ')+(e.b?nameOf(e.b):'Dozzie database')),
+    h('h3',{},'What happens'),h('p',{},e.d),
+    h('h3',{},'Jump to a component'),
+    h('div',{class:'comp'},[e.a,e.b].filter(x=>x&&nodeEls[x]).map(x=>h('button',{type:'button',onclick:()=>selectNode(x,true)},nameOf(x))))
+  );
+  panel.scrollTop=0;
+}
+
+/* ============================================================
+   ZOOM / PAN
+   ============================================================ */
+let V={k:1,x:0,y:0},userMoved=false,anim=null;
+const zl=$('zl');
+function apply(){vp.setAttribute('transform',`translate(${V.x} ${V.y}) scale(${V.k})`);zl.textContent=Math.round(V.k*100)+'%'}
+function stageSize(){const r=stage.getBoundingClientRect();return {w:r.width,h:r.height}}
+function fitTarget(){
+  const s=stageSize(),b=L.bounds,top=40,bot=52,availH=Math.max(100,s.h-top-bot);
+  const k=Math.max(.12,Math.min((s.w-24)/b.w,availH/b.h,1.25));
+  return {k,x:(s.w-b.w*k)/2-b.x*k,y:top+(availH-b.h*k)/2-b.y*k};
+}
+let homeMode=true;
+function homeTarget(){
+  const f=fitTarget(),s=stageSize();if(!homeMode||s.w>=720)return f;
+  const b=L.bounds,k=Math.max(f.k,.55);
+  return {k,x:14-b.x*k,y:Math.max(48,(s.h-b.h*k)/2)-b.y*k};
+}
+function animateTo(t,ms=260){
+  if(anim)cancelAnimationFrame(anim);
+  if(REDUCE||!ms){V={...t};apply();return}
+  const s={...V},t0=performance.now();
+  const step=now=>{const p=Math.min(1,(now-t0)/ms),e=1-Math.pow(1-p,3);
+    V={k:s.k+(t.k-s.k)*e,x:s.x+(t.x-s.x)*e,y:s.y+(t.y-s.y)*e};apply();if(p<1)anim=requestAnimationFrame(step);else anim=null};
+  anim=requestAnimationFrame(step);
+}
+function fit(animate=true){homeMode=false;userMoved=false;animateTo(fitTarget(),animate?260:0)}
+function zoomAt(cx,cy,f,animate){
+  const k2=Math.max(.12,Math.min(3.5,V.k*f)),r=k2/V.k;
+  const t={k:k2,x:cx-(cx-V.x)*r,y:cy-(cy-V.y)*r};userMoved=true;
+  animate?animateTo(t,160):(V=t,apply());
+}
+function reveal(r){
+  // pan (not zoom) so the selected item is visible, keeping clear of the mobile sheet
+  const s=stageSize();let availH=s.h;
+  if(isMobile())availH=Math.max(120,s.h-Math.min(panel.getBoundingClientRect().height||s.h*.5,s.h*.58)+8);
+  const x1=r.x*V.k+V.x,y1=r.y*V.k+V.y,x2=(r.x+r.w)*V.k+V.x,y2=(r.y+r.h)*V.k+V.y,m=20;
+  let dx=0,dy=0;
+  if(x1<m)dx=m-x1;else if(x2>s.w-m)dx=s.w-m-x2;
+  if(y1<m)dy=m-y1;else if(y2>availH-m)dy=availH-m-y2;
+  if(dx||dy){userMoved=true;animateTo({k:V.k,x:V.x+dx,y:V.y+dy},220)}
+}
+$('zIn').onclick=()=>{const s=stageSize();zoomAt(s.w/2,s.h/2,1.25,true);hideHint()};
+$('zOut').onclick=()=>{const s=stageSize();zoomAt(s.w/2,s.h/2,1/1.25,true);hideHint()};
+$('zFit').onclick=()=>{fit(true);hideHint()};
+
+stage.addEventListener('wheel',e=>{
+  e.preventDefault();hideHint();
+  const r=stage.getBoundingClientRect();
+  const dy=e.deltaMode===1?e.deltaY*16:e.deltaY;
+  zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(-dy*(e.ctrlKey?.01:.0017)),false);
+},{passive:false});
+
+const ptrs=new Map();let drag=null,pinch=null,downInfo=null;
+stage.addEventListener('pointerdown',e=>{
+  if(e.target.closest('.ctl,.hint,.legend'))return;
+  if(e.button!==undefined&&e.button>0)return;
+  if(anim){cancelAnimationFrame(anim);anim=null}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===1){
+    drag={x:e.clientX,y:e.clientY,vx:V.x,vy:V.y,moved:false};
+    const t=e.target.closest('[data-node],[data-edge]');
+    downInfo=t?{node:t.dataset.node,edge:t.dataset.edge}:{};
+  }else if(ptrs.size===2){
+    const [a,b]=[...ptrs.values()];
+    pinch={d:Math.hypot(a.x-b.x,a.y-b.y),k:V.k,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,vx:V.x,vy:V.y};drag=null;
+  }
+  try{stage.setPointerCapture(e.pointerId)}catch(_){}
+});
+stage.addEventListener('pointermove',e=>{
+  if(!ptrs.has(e.pointerId))return;
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&ptrs.size>=2){
+    const [a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y),r=stage.getBoundingClientRect();
+    const k2=Math.max(.12,Math.min(3.5,pinch.k*d/pinch.d)),cx=(a.x+b.x)/2-r.left,cy=(a.y+b.y)/2-r.top;
+    const pcx=pinch.cx-r.left,pcy=pinch.cy-r.top,ratio=k2/pinch.k;
+    V={k:k2,x:cx-(pcx-pinch.vx)*ratio,y:cy-(pcy-pinch.vy)*ratio};userMoved=true;apply();hideHint();return;
+  }
+  if(drag){
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(!drag.moved&&Math.hypot(dx,dy)>5){drag.moved=true;stage.classList.add('panning');hideHint()}
+    if(drag.moved){V.x=drag.vx+dx;V.y=drag.vy+dy;userMoved=true;apply()}
+  }
+});
+function endPtr(e){
+  if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
+  if(ptrs.size<2)pinch=null;
+  if(drag&&ptrs.size===0){
+    const moved=drag.moved;drag=null;stage.classList.remove('panning');
+    if(!moved&&e.type==='pointerup'){
+      if(downInfo&&downInfo.node)selectNode(downInfo.node);
+      else if(downInfo&&downInfo.edge!=null)selectEdge(+downInfo.edge);
+      else deselect();
+    }
+  }
+  if(ptrs.size===0){drag=null;stage.classList.remove('panning')}
+}
+stage.addEventListener('pointerup',endPtr);stage.addEventListener('pointercancel',endPtr);
+stage.addEventListener('dblclick',e=>{if(e.target.closest('[data-node],[data-edge],.ctl'))return;const r=stage.getBoundingClientRect();zoomAt(e.clientX-r.left,e.clientY-r.top,1.6,true)});
+
+document.addEventListener('keydown',e=>{
+  if(e.target.closest&&e.target.closest('nav'))return;
+  const s=stageSize();
+  if(e.key==='+'||e.key==='='){zoomAt(s.w/2,s.h/2,1.25,true)}
+  else if(e.key==='-'||e.key==='_'){zoomAt(s.w/2,s.h/2,.8,true)}
+  else if(e.key==='0'){fit(true)}
+  else if(e.key==='Escape'){if(selected)deselect();else closePanel()}
+  else if(e.key==='ArrowLeft'&&!e.target.closest('[data-node],[data-edge]')){V.x+=60;userMoved=true;apply()}
+  else if(e.key==='ArrowRight'&&!e.target.closest('[data-node],[data-edge]')){V.x-=60;userMoved=true;apply()}
+  else if(e.key==='ArrowUp'&&!e.target.closest('[data-node],[data-edge]')){V.y+=60;userMoved=true;apply()}
+  else if(e.key==='ArrowDown'&&!e.target.closest('[data-node],[data-edge]')){V.y-=60;userMoved=true;apply()}
+});
+let hintGone=false;function hideHint(){if(!hintGone){hintGone=true;$('hint').classList.add('off')}}
+setTimeout(hideHint,7000);
+if(matchMedia('(pointer:coarse)').matches)$('hint').textContent='Tap a box · pinch to zoom · drag to pan';
+new ResizeObserver(()=>{if(!userMoved&&L)animateTo(homeTarget(),0)}).observe(stage);
+
+/* ============================================================
+   TABS / NAV
+   ============================================================ */
+const tabs=$('tabs');
+DIAGS.forEach((d,i)=>{
+  tabs.append(h('button',{type:'button',role:'tab',id:'tab'+i,'aria-selected':'false','aria-controls':'stage',title:d.full,'aria-label':(i+1)+'. '+d.full,onclick:()=>showTab(i),
+    onkeydown:e=>{if(e.key==='ArrowRight'){showTab((tabIndex+1)%DIAGS.length,true)}else if(e.key==='ArrowLeft'){showTab((tabIndex+DIAGS.length-1)%DIAGS.length,true)}}},
+    h('span',{class:'top'},d.top),h('span',{class:'ttl'},d.title)));
+});
+function showTab(i,focus){
+  tabIndex=i;
+  [...tabs.children].forEach((b,j)=>{b.setAttribute('aria-selected',j===i);b.tabIndex=j===i?0:-1});
+  if(focus)tabs.children[i].focus();
+  tabs.children[i].scrollIntoView({block:'nearest',inline:'nearest',behavior:REDUCE?'auto':'smooth'});
+  const go=()=>{
+    build(i);userMoved=false;homeMode=true;V=homeTarget();apply();renderOverview();
+    $('hdrSub').textContent=D.full+' · '+D.nodes.length+' components, '+D.edges.length+' steps';
+    vp.classList.remove('swap');
+    if(isMobile())closePanel();
+  };
+  if(D&&!REDUCE){vp.classList.add('swap');setTimeout(go,160)}else go();
+  try{history.replaceState(null,'','#t='+i)}catch(_){}
+}
+$('closeBtn').onclick=()=>{if(selected)deselect();else closePanel()};
+$('infoBtn').onclick=()=>{if(selected){clearSel();selected=null}renderOverview();panel.classList.toggle('open')};
+
+/* legend */
+$('legend').append(...Object.entries(KINDS).map(([k,v])=>h('span',{},h('i',{style:`background:var(--${k}-f);border-color:var(--${k}-s)`}),v)));
+
+/* start */
+(function(){
+  let i=0;const m=/#t=(\d)/.exec(location.hash);if(m&&DIAGS[+m[1]])i=+m[1];
+  document.fonts&&document.fonts.ready?document.fonts.ready.then(()=>showTab(i)):showTab(i);
+  window.__dozzie={showTab,fit,get V(){return V},get D(){return D},get L(){return L},selectNode,selectEdge};
+})();
+</script>
+</body>
+</html>

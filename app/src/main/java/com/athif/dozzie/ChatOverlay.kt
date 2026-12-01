@@ -1,0 +1,1022 @@
+package com.athif.dozzie
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.athif.dozzie.ui.theme.Fredoka
+import com.athif.dozzie.ui.theme.KoalaCream
+import com.athif.dozzie.ui.theme.KoalaDark
+import com.athif.dozzie.ui.theme.KoalaPeach
+import com.athif.dozzie.ui.theme.KoalaGrey
+import com.athif.dozzie.ui.theme.SoftGrey
+import com.athif.dozzie.ui.theme.MutedText
+import com.athif.dozzie.ui.theme.Nunito
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dozzie chat overlay — hosted by FloatingKoalaService in its own window.
+//
+// Layer stack, all living directly on the glass (no box):
+//   1. ChatBackdrop — the frosted veil (swappable: "fake frost" scrim today;
+//      a MediaProjection-blurred capture can crossfade in later).
+//   2. Greeting layer — the pet's head + the "<pet name> can …" typewriter line.
+//      The conversation surface itself arrives in a later step.
+
+/** Which backdrop the chat is currently showing. More modes can join later. */
+internal enum class ChatBackdropMode { FakeFrost /*, RealCapture — future */ }
+
+/**
+ * The frosted veil. "Fake frost" = cool, near-opaque glass wash: a bright
+ * sheen at the top where light catches the pane, cooling into translucent
+ * blue-grey — the underlying app survives only as a faint shadow.
+ */
+@Composable
+internal fun ChatBackdrop(mode: ChatBackdropMode) {
+    when (mode) {
+        ChatBackdropMode.FakeFrost -> Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    // Uniform frost — no grey band, no blend. (Note: the thin
+                    // grey strip behind the status bar icons is SystemUI's own
+                    // scrim, drawn above our window — it is NOT ours and we
+                    // can't paint or remove it from an overlay.)
+                    Brush.verticalGradient(
+                        0f    to Color(0xFAFFFFFF),
+                        0.12f to Color(0xF4F2F6FA),
+                        0.55f to Color(0xF9EAF0F6),
+                        1f    to Color(0xFCF4F7FA),
+                    ),
+                ),
+        )
+    }
+}
+
+/**
+ * The overlay content. The service starts the window with `visible = false`
+ * and flips it, so the veil visibly *forms*; on close the fades play before
+ * the service tears the window down and re-inflates the bubble.
+ */
+@Composable
+internal fun DozzieChatOverlay(
+    petId: String,
+    visible: Boolean,
+    onClose: () -> Unit,
+    onMicGranted: () -> Unit = {},
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Chats-drawer state
+        var showHistory by remember { mutableStateOf(false) }
+
+        // Plus-panel + attachments state
+        val context          = LocalContext.current
+        var plusOpen         by remember { mutableStateOf(false) }
+        var attachedImage    by remember { mutableStateOf<android.net.Uri?>(null) }
+        // Invisible catcher: when the + panel is open, any tap outside it
+        // (and outside the input bar) closes the panel — no visual change
+        if (plusOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { plusOpen = false },
+            )
+        }
+
+        // The veil — a slightly long, eased fade so the frost reads as *settling*
+        // over the screen, in step with the bubble shrinking away beside it.
+        // (Deliberately NOT tappable — closing is the X button's job; an
+        // accidental tap on the glass must never kill the chat.)
+        AnimatedVisibility(
+            visible = visible,
+            enter   = fadeIn(tween(420, easing = FastOutSlowInEasing)),
+            exit    = fadeOut(tween(240, easing = FastOutSlowInEasing)),
+        ) {
+            ChatBackdrop(ChatBackdropMode.FakeFrost)
+        }
+
+        // Greeting — fades in just after the frost lands; rides up above the
+        // keyboard (re-centring in the space that's left, so the head rises but
+        // stays well clear of the wordmark)
+        AnimatedVisibility(
+            visible = visible,
+            enter   = fadeIn(tween(450, delayMillis = 150, easing = FastOutSlowInEasing)),
+            exit    = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    // The gap below the head shrinks (36 → 12), which would pull the
+                    // head DOWN as the column re-centers — this offset pins the head
+                    // exactly in place, so the text alone rises (a full 24 dp up).
+                    modifier = Modifier.offset(y = (-12).dp),
+                ) {
+                    // The chosen pet's head — the real SVG-rig art, head only
+                    Box(
+                        modifier         = Modifier.size(200.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PetHeaderHead(petId = petId)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    TypewriterGreeting(petId = petId)
+                }
+            }
+        }
+
+        // Wordmark watermark — top center, fades in a beat after the greeting
+        AnimatedVisibility(
+            visible  = visible,
+            enter    = fadeIn(tween(600, delayMillis = 2000, easing = FastOutSlowInEasing)),
+            exit     = fadeOut(tween(160, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Image(
+                painter            = painterResource(R.drawable.dozzie_wordmark),
+                contentDescription = "Dozzie",
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(top = 36.dp)
+                    .width(110.dp),
+            )
+        }
+
+        // History button — dark circle with the list glyph, top-left
+        AnimatedVisibility(
+            visible  = visible,
+            enter    = fadeIn(tween(400, delayMillis = 280, easing = FastOutSlowInEasing)),
+            exit     = fadeOut(tween(160, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    // 38dp top padding puts the button's center (22dp down) at
+                    // 60dp from the status bar — exactly the wordmark's center
+                    // (36dp top padding + half its 47.7dp height).
+                    .padding(start = 16.dp, top = 38.dp)
+                    .size(44.dp)
+                    .shadow(8.dp, CircleShape, ambientColor = Color(0x26000000), spotColor = Color(0x33000000))
+                    .clip(CircleShape)
+                    .background(WordOrange)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { showHistory = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                // Show-sidebar icon — panel outline + divider + right chevron
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val sw     = 1.6.dp.toPx()
+                    val radius = CornerRadius(2.dp.toPx())
+                    val w = size.width; val h = size.height
+                    // Panel outline
+                    drawRoundRect(
+                        color        = Color.White,
+                        style        = androidx.compose.ui.graphics.drawscope.Stroke(sw),
+                        cornerRadius = radius,
+                    )
+                    // Sidebar divider
+                    val divX = w * 0.36f
+                    drawLine(
+                        color       = Color.White,
+                        start       = Offset(divX, sw / 2f),
+                        end         = Offset(divX, h - sw / 2f),
+                        strokeWidth = sw,
+                    )
+                    // Right-pointing chevron in the right section
+                    val cx   = divX + (w - divX) * 0.5f
+                    val cy   = h * 0.5f
+                    val arm  = 2.8.dp.toPx()
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(cx - arm * 0.5f, cy - arm)
+                        lineTo(cx + arm * 0.5f, cy)
+                        lineTo(cx - arm * 0.5f, cy + arm)
+                    }
+                    drawPath(
+                        path  = path,
+                        color = Color.White,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = sw,
+                            cap   = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join  = androidx.compose.ui.graphics.StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Close button — dark circle with the X, top right, centre-aligned
+        // with the wordmark (same 38dp offset as the history button on the left)
+        AnimatedVisibility(
+            visible  = visible,
+            enter    = fadeIn(tween(400, delayMillis = 280, easing = FastOutSlowInEasing)),
+            exit     = fadeOut(tween(160, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.TopEnd),
+        ) {
+            Box(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(end = 16.dp, top = 38.dp)
+                    .size(44.dp)
+                    .shadow(8.dp, CircleShape, ambientColor = Color(0x26000000), spotColor = Color(0x33000000))
+                    .clip(CircleShape)
+                    .background(KoalaDark)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { onClose() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector        = Icons.Filled.Close,
+                    contentDescription = "Close chat",
+                    tint               = Color.White,
+                    modifier           = Modifier.size(20.dp),
+                )
+            }
+        }
+
+        // Input bar — pinned above the nav bar, fades in last
+        AnimatedVisibility(
+            visible  = visible,
+            enter    = fadeIn(tween(400, delayMillis = 280, easing = FastOutSlowInEasing)),
+            exit     = fadeOut(tween(160, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    // Lifts above the keyboard when it's open; falls back to the
+                    // nav-bar inset when it's closed (union = max of the two)
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                    .padding(bottom = 28.dp),
+            ) {
+                // Attached image chip (from the Gallery option)
+                val imageBitmap = remember(attachedImage) {
+                    attachedImage?.let { uri ->
+                        runCatching {
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            BitmapFactory.decodeStream(
+                                context.contentResolver.openInputStream(uri), null, opts,
+                            )?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                }
+                AnimatedVisibility(
+                    visible = attachedImage != null,
+                    enter   = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(150)),
+                    exit    = fadeOut(tween(150)),
+                    modifier = Modifier.align(Alignment.Start),
+                ) {
+                    imageBitmap?.let { bmp ->
+                        Box(modifier = Modifier.padding(4.dp)) {
+                            Image(
+                                bitmap            = bmp,
+                                contentDescription = "Attached image",
+                                modifier           = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale       = ContentScale.Crop,
+                            )
+                            // Remove badge
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 6.dp, y = (-6).dp)
+                                    .size(22.dp)
+                                    .shadow(4.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(KoalaDark)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                    ) { attachedImage = null },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector        = Icons.Filled.Close,
+                                    contentDescription = "Remove image",
+                                    tint               = Color.White,
+                                    modifier           = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                // + options panel — rises above the bar, bottom item first
+                PlusPanel(
+                    plusOpen  = plusOpen,
+                    onGallery = {
+                        // Launch the invisible picker shell — a service-hosted
+                        // overlay can't receive activity results by itself
+                        GalleryPickerActivity.pickImage { uri -> attachedImage = uri }
+                        context.startActivity(
+                            Intent(context, GalleryPickerActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+
+                ChatInputBar(
+                    plusOpen  = plusOpen,
+                    onPlusTap = { plusOpen = !plusOpen },
+                )
+            }
+        }
+
+        // ── Previous chats drawer ────────────────────────────────────────────
+        // Scrim over the frost — tap closes the drawer (not the chat).
+        // Appears INSTANTLY so the dark backing never lags behind the panel.
+        AnimatedVisibility(
+            visible = showHistory,
+            enter   = fadeIn(snap()),
+            exit    = fadeOut(tween(150)),
+        ) {
+            // Scrim over the frost — tap closes the drawer (not the chat)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x59000000))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { showHistory = false },
+            )
+        }
+        AnimatedVisibility(
+            visible = showHistory,
+            enter   = slideInHorizontally(
+                initialOffsetX = { -it },
+                animationSpec  = spring(dampingRatio = 0.85f, stiffness = 380f),
+            ),
+            exit    = slideOutHorizontally(
+                targetOffsetX = { -it },
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+            ),
+        ) {
+            ChatsDrawer(
+                onClose   = { showHistory = false },
+                modifier  = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.78f)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            )
+        }
+    }
+}
+
+// ── Previous chats drawer ────────────────────────────────────────────────────
+// Lists saved conversations. Storage lands with the chatbox step — until then
+// the drawer shows its empty state.
+
+@Composable
+private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
+    var searchText by remember { mutableStateOf("") }
+
+    Column(
+        modifier = modifier
+            .shadow(16.dp, RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp), ambientColor = Color(0x26000000), spotColor = Color(0x33000000))
+            .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+            .background(Color.White)
+            // consume all touches so they don't fall through to the scrim
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+    ) {
+
+        // ── Header ────────────────────────────────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 10.dp, top = 32.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter            = painterResource(R.drawable.dozzie_wordmark),
+                contentDescription = "Dozzie",
+                contentScale       = ContentScale.FillHeight,
+                modifier           = Modifier.height(40.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            // Hide-sidebar button — panel outline with left chevron
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { onClose() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val sw     = 1.6.dp.toPx()
+                    val radius = CornerRadius(2.dp.toPx())
+                    val w = size.width; val h = size.height
+                    drawRoundRect(
+                        color        = KoalaDark,
+                        style        = androidx.compose.ui.graphics.drawscope.Stroke(sw),
+                        cornerRadius = radius,
+                    )
+                    val divX = w * 0.36f
+                    drawLine(
+                        color       = KoalaDark,
+                        start       = Offset(divX, sw / 2f),
+                        end         = Offset(divX, h - sw / 2f),
+                        strokeWidth = sw,
+                    )
+                    val cx   = divX + (w - divX) * 0.5f
+                    val cy   = h * 0.5f
+                    val arm  = 2.8.dp.toPx()
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(cx + arm * 0.5f, cy - arm)
+                        lineTo(cx - arm * 0.5f, cy)
+                        lineTo(cx + arm * 0.5f, cy + arm)
+                    }
+                    drawPath(
+                        path  = path,
+                        color = KoalaDark,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = sw,
+                            cap   = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join  = androidx.compose.ui.graphics.StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // ── Search ────────────────────────────────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+                .shadow(5.dp, RoundedCornerShape(10.dp), ambientColor = Color(0x12000000), spotColor = Color(0x1A000000))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector        = Icons.Filled.Search,
+                contentDescription = null,
+                tint               = MutedText,
+                modifier           = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            BasicTextField(
+                value         = searchText,
+                onValueChange = { searchText = it },
+                singleLine    = true,
+                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = KoalaDark),
+                cursorBrush   = SolidColor(WordOrange),
+                modifier      = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    Box {
+                        if (searchText.isEmpty()) {
+                            Text(
+                                text       = "Search chats",
+                                fontFamily = Nunito,
+                                fontSize   = 14.sp,
+                                color      = MutedText.copy(alpha = 0.6f),
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+        }
+
+        // ── Chat list area ────────────────────────────────────────────────────
+        Box(
+            modifier         = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Two-bubble illustration
+                Canvas(modifier = Modifier.size(width = 112.dp, height = 76.dp)) {
+                    val w  = size.width
+                    val h  = size.height
+                    val r  = CornerRadius(14.dp.toPx())
+                    val lh = 2.2.dp.toPx()
+                    val lr = CornerRadius(lh / 2f)
+
+                    // Bubble 1 — top right, soft grey
+                    val b1w = w * 0.63f
+                    val b1h = h * 0.45f
+                    drawRoundRect(
+                        color        = Color(0xFFEEF0F3).copy(alpha = 0.65f),
+                        topLeft      = Offset(w - b1w, 0f),
+                        size         = Size(b1w, b1h),
+                        cornerRadius = r,
+                    )
+                    val b1r = w - 12.dp.toPx()   // right edge of bubble (with padding)
+                    val l1w = b1w * 0.52f
+                    val l2w = b1w * 0.32f
+                    drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l1w, b1h * 0.28f), Size(l1w, lh), lr)
+                    drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l2w, b1h * 0.60f), Size(l2w, lh), lr)
+
+                    // Bubble 2 — bottom left, soft peach
+                    val b2w = w * 0.60f
+                    val b2h = h * 0.43f
+                    val b2y = h - b2h
+                    drawRoundRect(
+                        color        = KoalaPeach.copy(alpha = 0.22f),
+                        topLeft      = Offset(0f, b2y),
+                        size         = Size(b2w, b2h),
+                        cornerRadius = r,
+                    )
+                    val b2x = 12.dp.toPx()
+                    drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.28f), Size(b2w * 0.48f, lh), lr)
+                    drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.60f), Size(b2w * 0.28f, lh), lr)
+                }
+                Spacer(Modifier.height(26.dp))
+                Text(
+                    text       = "No chats yet",
+                    fontFamily = Nunito,
+                    fontWeight = FontWeight.Bold,
+                    fontSize   = 18.sp,
+                    color      = KoalaDark,
+                )
+            }
+        }
+
+        // ── Bottom: Profile + New Chat ────────────────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Profile
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { /* TODO: open profile */ }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector        = Icons.Filled.Person,
+                    contentDescription = "Profile",
+                    tint               = KoalaDark,
+                    modifier           = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text       = "You",   // TODO: replace with user's first name from profile
+                    fontFamily = Nunito,
+                    fontWeight = FontWeight.Medium,
+                    fontSize   = 15.sp,
+                    color      = KoalaDark,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            // New Chat — floating peach pill, wordmark "zz" salmon
+            Row(
+                modifier = Modifier
+                    .shadow(6.dp, RoundedCornerShape(50), ambientColor = Color(0x18000000), spotColor = Color(0x26000000))
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFFF9A28C))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { /* TODO: new chat */ }
+                    .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector        = Icons.Filled.Edit,
+                    contentDescription = "New chat",
+                    tint               = Color.White,
+                    modifier           = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text       = "New Chat",
+                    fontFamily = Nunito,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize   = 14.sp,
+                    color      = Color.White,
+                )
+            }
+        }
+    }
+}
+
+// ── Greeting typewriter ──────────────────────────────────────────────────────
+
+// "<pet name> can ___" — every word maps to a real or roadmap feature:
+// chat (this), translate & capture (the onboarding promises), play (the
+// mini-games), listen (companion angle), remind & joke & help (roadmap).
+private val CHAT_WORDS = listOf(
+    "chat", "translate", "capture", "play", "listen", "remind", "joke", "help",
+)
+
+// The rotating verb's color — the brand peach from the wordmark's "zz"
+private val WordOrange = KoalaPeach
+
+@Composable
+private fun TypewriterGreeting(petId: String) {
+    var wordIndex by remember { mutableIntStateOf(0) }
+    var charCount by remember { mutableIntStateOf(0) }
+    var deleting  by remember { mutableStateOf(false) }
+
+    // The typewriter loop: type → hold → delete → next word
+    LaunchedEffect(petId) {
+        while (true) {
+            val word = CHAT_WORDS[wordIndex % CHAT_WORDS.size]
+            if (!deleting) {
+                if (charCount < word.length) {
+                    charCount++
+                    delay(55)          // typing pace
+                } else {
+                    delay(1_600)       // hold the full word
+                    deleting = true
+                }
+            } else {
+                if (charCount > 0) {
+                    charCount--
+                    delay(28)          // delete faster than type
+                } else {
+                    deleting = false
+                    wordIndex++
+                    delay(320)         // beat before the next word
+                }
+            }
+        }
+    }
+
+    val word  = CHAT_WORDS[wordIndex % CHAT_WORDS.size]
+    val shown = word.take(charCount)
+
+    // Caret blink
+    val caretAlpha by rememberInfiniteTransition(label = "caret").animateFloat(
+        initialValue  = 1f,
+        targetValue   = 0f,
+        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label         = "caretAlpha",
+    )
+
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(
+            text       = "${petName(petId)} can ",
+            fontFamily = Fredoka,
+            fontWeight = FontWeight.SemiBold,
+            fontSize   = 30.sp,
+            color      = KoalaDark,
+        )
+        Text(
+            text       = shown,
+            fontFamily = Fredoka,
+            fontWeight = FontWeight.SemiBold,
+            fontSize   = 30.sp,
+            color      = WordOrange,
+        )
+        // Caret
+        Box(
+            modifier = Modifier
+                .padding(start = 2.dp, bottom = 4.dp)
+                .size(width = 3.dp, height = 28.dp)
+                .clip(RoundedCornerShape(50))
+                .background(WordOrange.copy(alpha = caretAlpha)),
+        )
+    }
+}
+
+// ── Input bar ────────────────────────────────────────────────────────────────
+// Pill ("cylindrical") bar in the Claude-mobile style, living directly on the
+// glass: + on the left, "Ask anything…" field, dictation glyph, circular ↑ send.
+// + / waveform are visually in place (functionality later); sending does
+// nothing yet — the brain and storage arrive in the next step.
+
+@Composable
+private fun ChatInputBar(
+    plusOpen: Boolean = false,
+    onPlusTap: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    var text    by remember { mutableStateOf("") }
+    val hasText = text.isNotBlank()
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x1A2E3642), spotColor = Color(0x2E2E3642))
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0xB8F5F7F9))
+            .border(1.25.dp, Color(0xD9FFFFFF), RoundedCornerShape(28.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(start = 8.dp, end = 6.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            // + — toggles the options panel; rotates into an × when open
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 8.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { onPlusTap() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector        = Icons.Filled.Add,
+                    contentDescription = "Options",
+                    tint               = KoalaDark,
+                    modifier           = Modifier
+                        .size(24.dp)
+                        .graphicsLayer { rotationZ = if (plusOpen) 45f else 0f },
+                )
+            }
+
+            // Text field
+            BasicTextField(
+                value         = text,
+                onValueChange = { text = it },
+                maxLines      = 5,
+                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                cursorBrush   = SolidColor(WordOrange),
+                modifier      = Modifier.weight(1f).padding(vertical = 18.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (text.isEmpty()) {
+                            Text(
+                                text       = "Ask anything…",
+                                fontFamily = Nunito,
+                                fontSize   = 16.sp,
+                                color      = MutedText.copy(alpha = 0.55f),
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+
+            // Mic icon — wired to voice input when backend is ready
+            Icon(
+                imageVector        = Icons.Filled.GraphicEq,
+                contentDescription = "Voice input",
+                tint               = KoalaDark,
+                modifier           = Modifier
+                    .padding(horizontal = 10.dp)
+                    .padding(bottom = 18.dp)
+                    .size(20.dp),
+            )
+
+            // Send
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 8.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (hasText) WordOrange else Color(0xFF9FABB9))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { /* TODO: send */ },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector        = Icons.Filled.ArrowUpward,
+                    contentDescription = "Send",
+                    tint               = Color.White,
+                    modifier           = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+// ── Plus-panel: the options that scatter up out of the + button ──────────────
+// Proper vector icons, one combined pill per option (icon + label together).
+// Translate / Capture / Files are inert for now (their brains arrive with v2)
+// — Gallery is live.
+
+private data class PlusOption(
+    val label: String,
+    val icon: @Composable () -> Unit,
+    val onTap: () -> Unit,
+)
+
+@Composable
+private fun PlusPanel(
+    plusOpen: Boolean,
+    onGallery: () -> Unit,
+) {
+    val options = listOf(
+        PlusOption("Translate", { Icon(Icons.Filled.Translate,  "Translate", tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
+        PlusOption("Capture",   { Icon(Icons.Filled.Screenshot, "Capture",   tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
+        PlusOption("Gallery",   { Icon(Icons.Filled.Image,      "Gallery",   tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = onGallery),
+        PlusOption("Files",     { Icon(Icons.Filled.Folder,     "Files",     tint = WordOrange, modifier = Modifier.size(20.dp)) }, onTap = {}),
+    )
+
+    Column(
+        modifier = Modifier.padding(start = 4.dp),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        options.forEachIndexed { i, option ->
+            // Bottom item pops first, closest to the +
+            val stagger = (options.size - 1 - i) * 45
+            AnimatedVisibility(
+                visible = plusOpen,
+                enter   = fadeIn(tween(140, delayMillis = stagger)) +
+                    scaleIn(initialScale = 0.4f, animationSpec = tween(220, delayMillis = stagger, easing = FastOutSlowInEasing)) +
+                    slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(220, delayMillis = stagger, easing = FastOutSlowInEasing)),
+                exit    = fadeOut(tween(90)),
+            ) {
+                // One combined pill: icon + label together
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .shadow(6.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000), spotColor = Color(0x2E000000))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                        .border(1.dp, Color(0x1A2E3642), RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                        ) { option.onTap() }
+                        .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                ) {
+                    option.icon()
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text       = option.label,
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.Bold,
+                        fontSize   = 13.sp,
+                        color      = KoalaDark,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+// ── Voice wave — the listening indicator ─────────────────────────────────────
+// 11 rounded bars, tallest at the centre. Idle = a gentle breathing wave;
+// speaking = the bars surge with the mic amplitude.
+
+@Composable
+private fun VoiceWave(amplitude: Float, modifier: Modifier = Modifier) {
+    val animAmp by animateFloatAsState(
+        targetValue   = amplitude,
+        animationSpec = tween(80, easing = LinearEasing),
+        label         = "waveAmp",
+    )
+    Canvas(modifier = modifier) {
+        val bars   = 15
+        val barW   = size.width * 0.025f
+        val gap    = (size.width - bars * barW) / (bars - 1)
+        val baseH  = size.height * 0.15f
+        val maxH   = size.height
+        val center = (bars - 1) / 2f
+
+        for (i in 0 until bars) {
+            val dist    = abs(i - center) / center
+            val profile = 1f - dist * 0.5f           // gentler taper — edges still move
+            val h = (baseH + maxH * profile * animAmp)
+                .coerceIn(baseH * 0.6f, maxH)
+            drawRoundRect(
+                color        = KoalaDark,
+                topLeft      = Offset(i * (barW + gap), (size.height - h) / 2f),
+                size         = Size(barW, h),
+                cornerRadius = CornerRadius(barW / 2f),
+            )
+        }
+    }
+}
+
+// ── Small local helpers ──────────────────────────────────────────────────────
+
+/** The pet's head — dispatches to the real canvas art, head only, auto-fitted. */
+@Composable
+private fun PetHeaderHead(petId: String) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (petId) {
+            "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
+            "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
+            "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
+            else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
+        }
+    }
+}

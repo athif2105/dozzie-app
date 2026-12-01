@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Sun rays -->
+    <path android:pathData="M22,45 L13.4,40" android:strokeColor="#F7B84B" android:strokeWidth="5" android:strokeLineCap="round"/>
+    <path android:pathData="M33,34 L28,25.4" android:strokeColor="#F7B84B" android:strokeWidth="5" android:strokeLineCap="round"/>
+    <path android:pathData="M48,30 L48,20"   android:strokeColor="#F7B84B" android:strokeWidth="5" android:strokeLineCap="round"/>
+    <path android:pathData="M63,34 L68,25.4" android:strokeColor="#F7B84B" android:strokeWidth="5" android:strokeLineCap="round"/>
+    <path android:pathData="M74,45 L82.6,40" android:strokeColor="#F7B84B" android:strokeWidth="5" android:strokeLineCap="round"/>
+
+    <!-- Sun dome — vertical gradient #FFD66B → #F59E3B.
+         Bottom edge extends to y=67 so the horizon line (y=64, covers ~61.75–66.25)
+         swallows the flat chord — no white sliver between dome and horizon. -->
+    <path android:pathData="M24,60 A24,24 0 0 1 72,60 L72,67 L24,67 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="48" android:startY="36"
+                android:endX="48"   android:endY="60">
+                <item android:offset="0" android:color="#FFD66B"/>
+                <item android:offset="1" android:color="#F59E3B"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Horizon lines -->
+    <path android:pathData="M12,64 L84,64" android:strokeColor="#7C8B9E" android:strokeWidth="4.5" android:strokeLineCap="round"/>
+    <path android:pathData="M26,75 L70,75" android:strokeColor="#7C8B9E" android:strokeWidth="4.5" android:strokeLineCap="round"/>
+
+    <!-- Small accent dots -->
+    <path android:pathData="M82,30 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"       android:fillColor="#F7B84B"/>
+    <path android:pathData="M14,34 m-1.6,0 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0" android:fillColor="#F7B84B"/>
+
+</vector>

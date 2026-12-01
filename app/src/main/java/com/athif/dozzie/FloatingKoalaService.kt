@@ -1,0 +1,721 @@
+package com.athif.dozzie
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.athif.dozzie.ui.theme.DozzieTheme
+import com.athif.dozzie.ui.theme.KoalaDark
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class FloatingKoalaService : Service() {
+
+    companion object {
+        private const val NOTIFICATION_ID = 1
+        private const val CHANNEL_ID = "dozzie_overlay"
+        const val ACTION_STOP       = "com.athif.dozzie.ACTION_STOP"
+        const val ACTION_REST_START = "com.athif.dozzie.ACTION_REST_START"
+        const val ACTION_REST_END   = "com.athif.dozzie.ACTION_REST_END"
+        const val EXTRA_PET_ID      = "pet_id"
+        const val EXTRA_REST_UNTIL  = "rest_until"
+    }
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var floatingView: ComposeView
+    private lateinit var layoutParams: WindowManager.LayoutParams
+
+    private val owner = ComposeOwner()
+
+    // Service-owned scope — never cancelled by Compose lifecycle
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    // Compose-observable state: changing petId automatically redraws the floating view
+    private var petId by mutableStateOf("")
+
+    // Bubble diameter in dp, kept in sync with the Settings pref
+    private var currentSizeDp = 160
+
+    // ── Long-press action menu state ─────────────────────────────────────────
+    private var menuOpen    by mutableStateOf(false)
+    private var menuAbove   = false          // menu flips above the bubble near the screen bottom
+    private var menuBaseY   = 0              // bubble's y before the window grew
+    private var longPressJob: Job? = null
+
+    // ── Chat overlay state ────────────────────────────────────────────────────
+    // bubbleHidden drives the bubble's scale/fade-out while the chat is up;
+    // chatVisible drives the chat overlay's entrance/exit animations.
+    private var bubbleHidden by mutableStateOf(false)
+    private var chatVisible  by mutableStateOf(false)
+    private var chatView: ComposeView? = null
+    private var chatOwner: ComposeOwner? = null
+    private var touchSlopPx = 0
+
+    // Rest: job that wakes the bubble when the rest timer expires
+    private var restJob: Job? = null
+
+    // Drag tracking
+    private var dragInitX = 0
+    private var dragInitY = 0
+    private var dragTouchX = 0f
+    private var dragTouchY = 0f
+    private var dragging = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // specialUse = the floating overlay. The microphone type is added
+            // ONLY when the runtime mic grant already exists — starting the FGS
+            // with the microphone type without it throws SecurityException.
+            val micGranted = ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            val types = if (micGranted)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            else
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            startForeground(NOTIFICATION_ID, notification, types)
+        } else {
+            @Suppress("DEPRECATION")
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        owner.init()
+        // Read the saved pet from DataStore, then build the floating view.
+        // If the bubble was dismissed (or the system sticky-restarted us after
+        // the user turned it off), don't resurrect it.
+        serviceScope.launch {
+            if (!AppPreferences.bubbleEnabled(this@FloatingKoalaService).first()) {
+                stopSelf()
+                return@launch
+            }
+            petId = AppPreferences.selectedPet(this@FloatingKoalaService).first()
+            currentSizeDp = AppPreferences.bubbleSizeDp(this@FloatingKoalaService).first()
+            setupFloatingView(currentSizeDp)
+            // Check if a rest session is still active from before the service was killed/restarted.
+            // Same ceiling as HomeScreen's restore validation: a bedtime window can be up to ~24 h.
+            val endMs   = AppPreferences.restUntil(this@FloatingKoalaService).first()
+            val startMs = AppPreferences.restStartMs(this@FloatingKoalaService).first()
+            val now     = System.currentTimeMillis()
+            val restIsValid = endMs > now && startMs > 0L && startMs <= now &&
+                (endMs - startMs) <= 26 * 3_600_000L
+            if (restIsValid) {
+                scheduleRestEnd(endMs)
+            } else if (endMs != 0L) {
+                // Leftover/broken session — drop it rather than hiding the bubble forever
+                AppPreferences.clearRestSession(this@FloatingKoalaService)
+            }
+            // else: view is already visible from setupFloatingView
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP       -> { stopSelf(); return START_STICKY }
+            ACTION_REST_START -> {
+                val endMs = intent.getLongExtra(EXTRA_REST_UNTIL, 0L)
+                serviceScope.launch { AppPreferences.setRestUntil(this@FloatingKoalaService, endMs) }
+                scheduleRestEnd(endMs)
+                return START_STICKY
+            }
+            ACTION_REST_END   -> { endRest(); return START_STICKY }
+        }
+        // If the caller passes a petId (e.g. HomeScreen toggle), honour it immediately.
+        intent?.getStringExtra(EXTRA_PET_ID)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { petId = it }
+        // Keep the bubble size in sync — Settings pokes the service after a size change
+        serviceScope.launch {
+            applyBubbleSize(AppPreferences.bubbleSizeDp(this@FloatingKoalaService).first())
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        restJob?.cancel()
+        serviceScope.cancel()
+        removeChatView()
+        owner.destroy()
+        if (::floatingView.isInitialized) windowManager.removeView(floatingView)
+        super.onDestroy()
+    }
+
+    // ── Rest helpers ──────────────────────────────────────────────────────────
+
+    private fun showBubble() {
+        if (!::floatingView.isInitialized) return
+        layoutParams.flags = layoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        floatingView.visibility = View.VISIBLE
+        windowManager.updateViewLayout(floatingView, layoutParams)
+        // Force a fresh measure+layout so the pet canvas never redraws a frame
+        // at a stale size (the "giant pet" glitch) after being hidden
+        floatingView.requestLayout()
+    }
+
+    private fun hideBubble() {
+        if (!::floatingView.isInitialized) return
+        layoutParams.flags = layoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        floatingView.visibility = View.INVISIBLE
+        windowManager.updateViewLayout(floatingView, layoutParams)
+    }
+
+    private fun scheduleRestEnd(endMs: Long) {
+        hideBubble()
+        restJob?.cancel()
+        restJob = serviceScope.launch {
+            val remaining = endMs - System.currentTimeMillis()
+            if (remaining > 0) delay(remaining)
+            endRest()
+        }
+    }
+
+    private fun endRest() {
+        restJob?.cancel()
+        restJob = null
+        serviceScope.launch { AppPreferences.clearRestSession(this@FloatingKoalaService) }
+        showBubble()
+    }
+
+    // Resizes the live bubble (no-op when unchanged or view not built yet)
+    private fun applyBubbleSize(sizeDp: Int) {
+        if (sizeDp <= 0 || !::floatingView.isInitialized || sizeDp == currentSizeDp) return
+        currentSizeDp = sizeDp
+        val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
+        layoutParams.width  = sizePx
+        layoutParams.height = sizePx
+        windowManager.updateViewLayout(floatingView, layoutParams)
+    }
+
+    // ── Notification ─────────────────────────────────────────────────────────
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID, "Dozzie", NotificationManager.IMPORTANCE_LOW
+        ).apply { description = "Floating pet overlay" }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification() = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setContentTitle("Dozzie")
+        .setContentText("Your pet is floating")
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setOngoing(true)
+        .addAction(
+            0, "Dismiss",
+            PendingIntent.getService(
+                this, 0,
+                Intent(this, FloatingKoalaService::class.java).also { it.action = ACTION_STOP },
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        )
+        .build()
+
+    // ── Floating view ─────────────────────────────────────────────────────────
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupFloatingView(sizeDp: Int) {
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
+
+        layoutParams = WindowManager.LayoutParams(
+            sizePx, sizePx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // NOT_FOCUSABLE keeps the keyboard out; WATCH_OUTSIDE_TOUCH fires one
+            // ACTION_OUTSIDE when the user taps anywhere outside the bubble —
+            // that's how a tap outside closes the action menu.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        )
+        layoutParams.gravity = Gravity.TOP or Gravity.START
+        layoutParams.x = 0
+        layoutParams.y = 200
+
+        floatingView = ComposeView(this).apply {
+            owner.attachToView(this)
+            setContent {
+                DozzieTheme {
+                    // Bubble exits by shrinking away; returns with a springy pop
+                    val bubbleScale by animateFloatAsState(
+                        targetValue   = if (bubbleHidden) 0f else 1f,
+                        animationSpec = if (bubbleHidden)
+                            tween(170, easing = FastOutSlowInEasing)
+                        else
+                            spring(dampingRatio = 0.55f, stiffness = 420f),
+                        label         = "bubbleScale",
+                    )
+                    val bubbleAlpha by animateFloatAsState(
+                        targetValue   = if (bubbleHidden) 0f else 1f,
+                        animationSpec = tween(170),
+                        label         = "bubbleAlpha",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = bubbleScale
+                                scaleY = bubbleScale
+                                alpha  = bubbleAlpha
+                            },
+                    ) {
+                        // Tap-catcher: any tap that doesn't land on a pill closes
+                        // the menu (declared first so the pills stay on top)
+                        if (menuOpen) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                    ) { hideMenu() },
+                            )
+                        }
+
+                        // Long-press action menu — X = dismiss · logo = open the app.
+                        // Declared BEFORE the pet so the pills fly out from BEHIND
+                        // the bubble (their final slots are outside its bounds).
+                        if (menuOpen) {
+                            MenuZone(
+                                menuAbove = menuAbove,
+                                onDismiss = { hideMenu(); dismissBubble() },
+                                onOpenApp = { hideMenu(); openDozzieApp() },
+                                modifier  = Modifier
+                                    .align(if (menuAbove) Alignment.TopCenter else Alignment.BottomCenter),
+                            )
+                        }
+
+                        // Pet — top of the window normally; drops to the bottom
+                        // when the menu flipped above it near the screen edge
+                        Box(
+                            modifier = Modifier
+                                .align(if (menuAbove) Alignment.BottomCenter else Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .aspectRatio(1f),
+                        ) {
+                            // petId is mutableStateOf — Compose redraws whenever it changes
+                            when (petId) {
+                                "otter"    -> OtterCanvas(modifier    = Modifier.fillMaxSize())
+                                "capybara" -> CapybaraCanvas(modifier = Modifier.fillMaxSize())
+                                "fox"      -> FoxCanvas(modifier      = Modifier.fillMaxSize())
+                                else       -> KoalaCanvas(modifier    = Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Touch listener outside apply{} so `this` refers to FloatingKoalaService,
+        // not ComposeView — otherwise layoutParams resolves to View.layoutParams.
+        // Gestures: quick tap = open chat · move = drag · hold still = action menu.
+        floatingView.setOnTouchListener { v, event ->
+            // While the menu is open, hand events to the Compose content so the
+            // option pills get tapped (taps elsewhere land on the menu backdrop)
+            if (menuOpen) {
+                if (event.action == MotionEvent.ACTION_DOWN) dragging = false
+                return@setOnTouchListener false
+            }
+            when (event.action) {
+                // A touch anywhere outside the bubble also closes the menu
+                MotionEvent.ACTION_OUTSIDE -> {
+                    if (menuOpen) hideMenu()
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    dragging     = false
+                    dragInitX    = layoutParams.x
+                    dragInitY    = layoutParams.y
+                    dragTouchX   = event.rawX
+                    dragTouchY   = event.rawY
+                    // Hold still ~450 ms → action menu (drag cancels it)
+                    longPressJob?.cancel()
+                    longPressJob = serviceScope.launch {
+                        delay(450)
+                        if (!dragging && !menuOpen) {
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            showMenu()
+                        }
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - dragTouchX
+                    val dy = event.rawY - dragTouchY
+                    if (!dragging && dx * dx + dy * dy > touchSlopPx * touchSlopPx) {
+                        dragging = true
+                        longPressJob?.cancel()
+                    }
+                    if (dragging) {
+                        layoutParams.x = dragInitX + dx.toInt()
+                        layoutParams.y = dragInitY + dy.toInt()
+                        windowManager.updateViewLayout(floatingView, layoutParams)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    longPressJob?.cancel()
+                    val dx = event.rawX - dragTouchX
+                    val dy = event.rawY - dragTouchY
+                    if (!dragging && dx * dx + dy * dy <= touchSlopPx * touchSlopPx) {
+                        openChat()
+                    }
+                }
+            }
+            true
+        }
+
+        windowManager.addView(floatingView, layoutParams)
+        owner.resume()
+    }
+
+    // ── Chat overlay (bubble tap → frost → chat) ──────────────────────────────
+
+    private var chatOpenJob: Job? = null
+
+    // ── Long-press action menu ────────────────────────────────────────────────
+    // Grows the window by a 64 dp zone to host the two pills below the bubble
+    // (flips above when the bubble is near the screen bottom so nothing is cut)
+
+    private fun showMenu() {
+        if (menuOpen || !::floatingView.isInitialized) return
+        val dm = resources.displayMetrics
+        val menuZone = (64 * dm.density).toInt()
+        menuBaseY = layoutParams.y
+        menuAbove = menuBaseY + layoutParams.height + menuZone > dm.heightPixels
+        if (menuAbove) layoutParams.y = menuBaseY - menuZone
+        layoutParams.height += menuZone
+        windowManager.updateViewLayout(floatingView, layoutParams)
+        menuOpen = true
+    }
+
+    private fun hideMenu() {
+        if (!menuOpen || !::floatingView.isInitialized) return
+        layoutParams.height = (currentSizeDp * resources.displayMetrics.density).toInt()
+        if (menuAbove) layoutParams.y = menuBaseY
+        windowManager.updateViewLayout(floatingView, layoutParams)
+        menuOpen = false
+    }
+
+    private fun dismissBubble() {
+        // Write the pref on an app-scoped scope so it lands even though
+        // stopSelf() tears this scope down
+        AppPreferences.setBubbleEnabledInBackground(applicationContext, false)
+        stopSelf()
+    }
+
+    private fun openDozzieApp() {
+        // NEW_TASK (required from a service) + SINGLE_TOP: if Dozzie is alive in
+        // the background, reuse the existing MainActivity (recents-style resume)
+        // instead of stacking a fresh instance that starts over at the splash
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+        )
+        // MainActivity.onResume() hides the bubble by itself
+    }
+
+    // Called the moment the user grants the mic from the chat (while the
+    // invisible permission shell is still the resumed activity — the app is
+    // foreground-eligible): re-publishes the FGS with the microphone type so
+    // voice keeps working over other apps
+    fun upgradeForegroundForMic() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        runCatching {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        }
+    }
+
+    private fun openChat() {
+        if (chatView != null || !::floatingView.isInitialized) return
+        // 1. Bubble shrinks away…
+        bubbleHidden = true
+        chatOpenJob = serviceScope.launch {
+            delay(190)          // let the scale-out finish
+            // 2. …the bubble stops claiming touches while the chat owns the screen
+            hideBubble()
+            // 3. …and the frosted chat rises in
+            addChatView()
+        }
+    }
+
+    private fun addChatView() {
+        if (chatView != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val owner = ComposeOwner().apply { init() }
+        val chatParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Focusable (no NOT_FOCUSABLE flag) so the text field can take input
+            // and the keyboard opens; ADJUST_RESIZE lifts the input bar above it.
+            // LAYOUT_IN_SCREEN + NO_LIMITS let the window lay out BEHIND the
+            // status bar and down to the nav bar — the frost covers everything.
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        )
+        chatParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE // no-op: insets fitting is off; Compose lifts the UI via imePadding
+        // Overlays avoid the system bars by default on API 30+ — opt out so the
+        // frost runs edge-to-edge, behind the status bar and down to the nav bar.
+        if (Build.VERSION.SDK_INT >= 30) chatParams.fitInsetsTypes = 0
+        val view = ComposeView(this).apply {
+            owner.attachToView(this)
+            setContent {
+                DozzieTheme {
+                    // Starts hidden so the entrance animations actually play
+                    // after the window is attached, then the service flips it.
+                    DozzieChatOverlay(
+                        petId        = petId,
+                        visible      = chatVisible,
+                        onClose      = { closeChat() },
+                        onMicGranted = { upgradeForegroundForMic() },
+                    )
+                }
+            }
+        }
+        chatOwner = owner
+        chatView  = view
+        wm.addView(view, chatParams)
+        owner.resume()
+        // Flip visible on the next frame so AnimatedVisibility plays its entrance
+        serviceScope.launch {
+            delay(50)
+            chatVisible = true
+        }
+    }
+
+    private fun closeChat() {
+        if (chatView == null || !chatVisible) return
+        // Cancel a pending half-finished open so its delayed hideBubble() can't
+        // land after our showBubble() and leave the bubble stale/hidden
+        chatOpenJob?.cancel()
+        chatOpenJob = null
+        chatVisible = false
+        serviceScope.launch {
+            delay(260)          // let the exit animations play
+            removeChatView()
+            showBubble()
+            bubbleHidden = false
+        }
+    }
+
+    private fun removeChatView() {
+        chatView?.let { view ->
+            if (::windowManager.isInitialized) {
+                try { windowManager.removeView(view) } catch (_: Exception) { /* not attached */ }
+            }
+        }
+        chatView = null
+        chatOwner?.destroy()
+        chatOwner = null
+        chatVisible = false
+    }
+}
+
+// ── Long-press menu zone: the two pills SCATTER out of the bubble ────────────
+// Each pill starts at the bubble's centre — small, tilted, stacked — then flies
+// out to its slot with a springy overshoot, spinning as it travels. Like cards
+// tossed out of a hand: staggered, spinning, settling with a slight tilt.
+
+private data class ScatterSpec(
+    val startX: Float,        // dp offset from the bubble's centre (mirror of its slot)
+    val settleRot: Float,     // resting tilt in degrees
+    val startRot: Float,      // tilt at launch
+    val delayMs: Long,        // stagger
+)
+
+@Composable
+private fun MenuZone(
+    menuAbove: Boolean,
+    onDismiss: () -> Unit,
+    onOpenApp: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp),
+    ) {
+        // Distance from the bubble's centre to the zone's centre
+        val startY = if (menuAbove) 112f else -112f
+
+        val specs = listOf(
+            ScatterSpec(startX =  31f, settleRot = -6f, startRot = -38f, delayMs = 0L),
+            ScatterSpec(startX = -31f, settleRot =  6f, startRot =  38f, delayMs = 70L),
+        )
+
+        specs.forEachIndexed { i, spec ->
+            val tx  = remember { Animatable(spec.startX) }
+            val ty  = remember { Animatable(startY) }
+            val rot = remember { Animatable(spec.startRot) }
+            val sc  = remember { Animatable(0.2f) }
+
+            LaunchedEffect(Unit) {
+                delay(spec.delayMs)
+                tx.snapTo(spec.startX)
+                ty.snapTo(startY)
+                rot.snapTo(spec.startRot)
+                sc.snapTo(0.2f)
+                coroutineScope {
+                    launch { tx.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 380f)) }
+                    launch { ty.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 380f)) }
+                    launch { rot.animateTo(spec.settleRot, spring(dampingRatio = 0.55f, stiffness = 320f)) }
+                    sc.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(x = if (i == 0) (-31).dp else 31.dp)
+                    .size(48.dp)
+                    .graphicsLayer {
+                        translationX = tx.value.dp.toPx()
+                        translationY = ty.value.dp.toPx()
+                        rotationZ    = rot.value
+                        scaleX       = sc.value
+                        scaleY       = sc.value
+                    }
+                    .shadow(8.dp, CircleShape, ambientColor = Color(0x26000000), spotColor = Color(0x33000000))
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color(0x1A2E3642), CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { if (i == 0) onDismiss() else onOpenApp() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (i == 0) {
+                    Icon(
+                        imageVector        = Icons.Filled.Close,
+                        contentDescription = "Dismiss bubble",
+                        tint               = KoalaDark,
+                        modifier           = Modifier.size(20.dp),
+                    )
+                } else {
+                    Image(
+                        painter            = painterResource(R.drawable.app_logo),
+                        contentDescription = "Open Dozzie",
+                        modifier           = Modifier.size(width = 34.dp, height = 24.dp),
+                        contentScale       = ContentScale.Fit,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ── Minimal Compose lifecycle host (no Activity needed) ───────────────────────
+private class ComposeOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val store = ViewModelStore()
+    private val controller = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle = lifecycleRegistry
+    override val viewModelStore: ViewModelStore = store
+    override val savedStateRegistry: SavedStateRegistry = controller.savedStateRegistry
+
+    fun init() {
+        controller.performAttach()
+        controller.performRestore(null)
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
+    }
+
+    fun attachToView(view: ComposeView) {
+        view.setViewTreeLifecycleOwner(this)
+        view.setViewTreeViewModelStoreOwner(this)
+        view.setViewTreeSavedStateRegistryOwner(this)
+    }
+
+    fun resume() {
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+    }
+
+    fun destroy() {
+        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+        store.clear()
+    }
+}

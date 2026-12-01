@@ -1,0 +1,123 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Koala rig test</title>
+<style>
+body{margin:0;background:#EFEAE0;font-family:system-ui;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px}
+#slot{width:min(92vw,440px)}#k{width:100%;height:auto;overflow:visible}
+svg *{transform-box:view-box}
+#body{transform-origin:256px 452px;animation:breathe 3.2s ease-in-out infinite}
+#head_group{transform-origin:256px 310px;animation:bob 3.2s ease-in-out infinite;transition:transform .45s cubic-bezier(.3,1.4,.5,1)}
+@keyframes breathe{50%{transform:scale(1.015,1.03)}}
+@keyframes bob{50%{transform:translateY(-2px)}}
+.lid{transition:transform .12s ease-in}.closed,.happy,.wet,.mouth_smile,.mouth_frown{transition:opacity .1s}
+.brow{transition:transform .35s cubic-bezier(.3,1.5,.5,1)}
+.mouth_open{transition:transform .2s cubic-bezier(.3,1.5,.5,1),opacity .12s}
+#ear_left{transform-origin:150px 215px}#ear_right{transform-origin:362px 215px}
+#ear_left,#ear_right{transition:transform .3s}
+#cheek_left{transform-origin:182px 254px;transition:transform .25s}#cheek_right{transform-origin:330px 254px;transition:transform .25s}
+#eye_left{transform-origin:202px 216px;transition:transform .3s}#eye_right{transform-origin:310px 216px;transition:transform .3s}
+.sleep #body{animation-duration:5s}.sleep #head_group{animation:none;transform:rotate(6deg) translateY(6px)}
+.think #head_group{transform:rotate(-7deg)}.think #brow_left{transform:translateY(-9px)}.think #brow_right{transform:translateY(-12px) rotate(-8deg)}
+.surprise #brow_left,.surprise #brow_right{transform:translateY(-13px)}
+.laugh #head_group{animation:laugh .25s ease-in-out infinite}
+@keyframes laugh{50%{transform:rotate(-4deg) translateY(-4px)}}
+/* SAD: inner brow ends up and slanted, big glossy eyes, frown, drooping head+ears */
+.sad #brow_left{transform:translateY(-3px) rotate(-22deg)}.sad #brow_right{transform:translateY(-3px) rotate(22deg)}
+.sad #eye_left,.sad #eye_right{transform:scale(1.15,1.2) translateY(2px)}
+.sad #head_group{animation:none;transform:translateY(10px) rotate(2deg)}
+.sad #ear_left{transform:rotate(-14deg)}.sad #ear_right{transform:rotate(14deg)}
+.sad .wet{opacity:1!important}
+.worry #brow_left{transform:translateY(-5px) rotate(-18deg)}.worry #brow_right{transform:translateY(-5px) rotate(18deg)}
+.angry #brow_left{transform:translateY(4px) rotate(16deg)}.angry #brow_right{transform:translateY(4px) rotate(-16deg)}
+.shake #head_group{animation:shake .15s ease-in-out 7!important}
+@keyframes shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-6deg) translateX(-3px)}75%{transform:rotate(6deg) translateX(3px)}}
+.munch #cheek_left,.munch #cheek_right{transform:scale(1.18)}
+.munch #head_group{animation:chew .4s ease-in-out infinite}
+@keyframes chew{50%{transform:translateY(3px) rotate(1.5deg)}}
+button{font-size:15px;padding:10px 14px;border:0;border-radius:12px;background:#7C8B9E;color:#fff}
+button.eat{background:#FFAE9E;color:#2E3642;font-weight:600}
+#b{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+</style>
+<div id=slot></div><div id=b></div>
+<script>
+slot.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- PIVOTS: body breathe (256,452) | head tilt (256,310) | ear_l (150,215) | ear_r (362,215) | lids top y=197 -->
+  <g id="body">
+    <g id="torso"><path d="M 160 320 C 150 240 362 240 352 320 C 378 335 402 372 388 412 C 376 452 330 452 256 452 C 182 452 136 452 124 412 C 110 372 134 335 160 320 Z" fill="#7C8B9E"/></g>
+    <g id="belly"><path d="M 216 280 Q 256 265 296 280 C 316 330 310 395 256 405 C 202 395 196 330 216 280 Z" fill="#FDFBF7"/></g>
+    <g id="foot_left"><ellipse cx="168" cy="418" rx="42" ry="28" fill="#7C8B9E"/><ellipse cx="168" cy="418" rx="26" ry="16" fill="#FDFBF7"/><circle cx="152" cy="412" r="4.5" fill="#2E3642"/><circle cx="168" cy="410" r="4.5" fill="#2E3642"/><circle cx="184" cy="412" r="4.5" fill="#2E3642"/></g>
+    <g id="foot_right"><ellipse cx="344" cy="418" rx="42" ry="28" fill="#7C8B9E"/><ellipse cx="344" cy="418" rx="26" ry="16" fill="#FDFBF7"/><circle cx="328" cy="412" r="4.5" fill="#2E3642"/><circle cx="344" cy="410" r="4.5" fill="#2E3642"/><circle cx="360" cy="412" r="4.5" fill="#2E3642"/></g>
+    <g id="arm_left"><path d="M 184 300 L 222 346" stroke="#7C8B9E" stroke-width="40" stroke-linecap="round" fill="none"/></g>
+    <g id="arm_right"><path d="M 328 300 L 290 346" stroke="#7C8B9E" stroke-width="40" stroke-linecap="round" fill="none"/></g>
+    <g id="neck"><ellipse cx="256" cy="305" rx="92" ry="45" fill="#7C8B9E"/></g>
+  </g>
+  <g id="head_group">
+    <g id="ear_left"><circle cx="140" cy="170" r="76" fill="#7C8B9E"/><circle cx="140" cy="170" r="50" fill="#FDFBF7"/><circle cx="140" cy="170" r="28" fill="#FFAE9E"/></g>
+    <g id="ear_right"><circle cx="372" cy="170" r="76" fill="#7C8B9E"/><circle cx="372" cy="170" r="50" fill="#FDFBF7"/><circle cx="372" cy="170" r="28" fill="#FFAE9E"/></g>
+    <g id="head"><ellipse cx="256" cy="225" rx="124" ry="108" fill="#7C8B9E"/></g>
+    <g id="cheek_left"><ellipse cx="182" cy="254" rx="26" ry="17" fill="#FFAE9E"/></g>
+    <g id="cheek_right"><ellipse cx="330" cy="254" rx="26" ry="17" fill="#FFAE9E"/></g>
+    <g id="eye_left"><ellipse cx="202" cy="216" rx="14" ry="16" fill="#2E3642"/><circle cx="205" cy="212" r="5" fill="#FDFBF7"/><circle cx="197" cy="223" r="2.8" fill="#FDFBF7" class="wet" style="opacity:0"/></g>
+    <g id="eye_right"><ellipse cx="310" cy="216" rx="14" ry="16" fill="#2E3642"/><circle cx="313" cy="212" r="5" fill="#FDFBF7"/><circle cx="305" cy="223" r="2.8" fill="#FDFBF7" class="wet" style="opacity:0"/></g>
+    <!-- lids: head-coloured, scaleY 0 = open, 1 = closed -->
+    <g id="lid_left"><ellipse cx="202" cy="216" rx="17" ry="19" fill="#7C8B9E" style="transform-origin:202px 197px;transform:scaleY(0)" class="lid"/></g>
+    <g id="lid_right"><ellipse cx="310" cy="216" rx="17" ry="19" fill="#7C8B9E" style="transform-origin:310px 197px;transform:scaleY(0)" class="lid"/></g>
+    <!-- closed-eye lines, opacity 0 until lids shut -->
+    <g id="closed_left" class="closed" style="opacity:0"><path d="M 188 214 Q 202 224 216 214" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="closed_right" class="closed" style="opacity:0"><path d="M 296 214 Q 310 224 324 214" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="happy_left" class="happy" style="opacity:0"><path d="M 188 220 Q 202 204 216 220" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="happy_right" class="happy" style="opacity:0"><path d="M 296 220 Q 310 204 324 220" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="brow_left" class="brow" style="transform-origin:202px 194px"><path d="M 188 190 Q 202 185 216 190" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="brow_right" class="brow" style="transform-origin:310px 194px"><path d="M 296 190 Q 310 185 324 190" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="nose"><path d="M 234 200 C 234 186 278 186 278 200 C 285 240 282 266 256 266 C 230 266 227 240 234 200 Z" fill="#2E3642"/><ellipse cx="256" cy="208" rx="10" ry="7" fill="#FDFBF7"/></g>
+    <g id="mouth_smile" class="mouth_smile"><path d="M 244 280 Q 256 290 268 280" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="mouth_frown" class="mouth_frown" style="opacity:0"><path d="M 244 292 Q 256 280 268 292" fill="none" stroke="#2E3642" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g id="mouth_open" class="mouth_open" style="transform-origin:256px 278px;transform:scale(1,0);opacity:0"><path d="M 232 278 Q 256 270 280 278 Q 282 322 256 322 Q 230 322 232 278 Z" fill="#2E3642"/><ellipse cx="256" cy="312" rx="13" ry="8" fill="#FFAE9E"/></g>
+  </g>
+  <g id="file_prop" style="opacity:0"><rect x="-22" y="-28" width="44" height="56" rx="6" fill="#FDFBF7" stroke="#2E3642" stroke-width="4"/><path d="M 6 -28 L 22 -12 L 6 -12 Z" fill="#FFAE9E" stroke="#2E3642" stroke-width="3" stroke-linejoin="round"/><path d="M -12 2 H 12 M -12 12 H 12 M -12 22 H 4" stroke="#FFAE9E" stroke-width="4" stroke-linecap="round"/></g>
+</svg>
+`;const svgEl=slot.firstElementChild;svgEl.id='k';svgEl.removeAttribute('width');svgEl.removeAttribute('height');
+const q=s=>document.querySelector(s),qa=s=>[...document.querySelectorAll(s)],wait=ms=>new Promise(r=>setTimeout(r,ms));
+let state='idle',tok=0,mode='open';
+function eyes(m){mode=m;qa('.lid').forEach(l=>l.style.transform=`scaleY(${m=='open'?0:1})`);qa('.closed').forEach(e=>e.style.opacity=m=='sleep'?1:0);qa('.happy').forEach(e=>e.style.opacity=m=='happy'?1:0)}
+function mouth(kind,sx=1,sy=1){const o=q('.mouth_open');o.style.transform=kind=='open'?`scale(${sx},${sy})`:'scale(1,0)';o.style.opacity=kind=='open'?1:0;q('.mouth_smile').style.opacity=kind=='smile'?1:0;q('.mouth_frown').style.opacity=kind=='frown'?1:0}
+function cls(c){state=c;document.getElementById('slot').className=c;svgEl.parentNode.className=c}
+const root={set className(c){svgEl.className.baseVal=c}};
+function setClass(c){svgEl.setAttribute('class',c);state=c}
+function blink(){if(mode!='open')return;eyes('closed');setTimeout(()=>{if(mode=='closed')eyes('open')},130)}
+(function loop(){setTimeout(()=>{blink();if(Math.random()<.2)setTimeout(blink,260);loop()},2200+Math.random()*3000)})();
+function set(s){tok++;const f=q('#file_prop');f.getAnimations().forEach(a=>a.cancel());f.style.opacity=0;setClass(s);
+ eyes(s=='sleep'?'sleep':s=='laugh'?'happy':'open');
+ if(s=='laugh'||s=='surprise')mouth('open',1,1);else if(s=='sad')mouth('frown');else mouth('smile');
+ if(s=='yawn'){const t=tok;setClass('surprise');eyes('sleep');mouth('open',1.15,1.25);setTimeout(()=>{if(t==tok)set('idle')},2200)}}
+const file=()=>q('#file_prop');
+const fly=(kf,d,e='ease-in-out')=>{file().style.opacity=1;return file().animate(kf,{duration:d,easing:e,fill:'forwards'}).finished};
+const T=t=>t==tok;
+async function eatSmall(){tok++;const t=tok;const f=file();f.getAnimations().forEach(a=>a.cancel());
+ setClass('surprise');eyes('open');mouth('open',1.5,1.45);
+ await fly([{transform:'translate(450px,40px) rotate(20deg) scale(1)'},{transform:'translate(256px,300px) rotate(-8deg) scale(1)'}],800,'cubic-bezier(.4,0,.6,1)');if(!T(t))return;
+ await fly([{transform:'translate(256px,300px) scale(1)'},{transform:'translate(256px,296px) scale(0)'}],220);f.style.opacity=0;if(!T(t))return;
+ setClass('munch');eyes('happy');
+ for(let i=0;i<5&&T(t);i++){mouth('open',1.05,.22);await wait(170);mouth('open',1.0,.55);await wait(170)}
+ if(!T(t))return;mouth('smile');setClass('idle');
+ q('#neck').animate([{transform:'scaleY(1)'},{transform:'scaleY(1.18)'},{transform:'scaleY(1)'}],{duration:350});q('#neck').style.transformOrigin='256px 305px';
+ eyes('happy');await wait(900);if(T(t)){eyes('open')}}
+async function eatBig(){tok++;const t=tok;const f=file();f.getAnimations().forEach(a=>a.cancel());
+ setClass('surprise');eyes('open');mouth('open',1.5,1.5);
+ await fly([{transform:'translate(450px,30px) rotate(20deg) scale(2.2)'},{transform:'translate(270px,292px) rotate(-6deg) scale(2.2)'}],800,'cubic-bezier(.4,0,.6,1)');if(!T(t))return;
+ // stuck: bump the mouth, can't fit
+ await fly([{transform:'translate(270px,292px) rotate(-6deg) scale(2.2)'},{transform:'translate(262px,296px) rotate(-3deg) scale(1.7)'}],250);if(!T(t))return;
+ setClass('worry');eyes('open');
+ for(let i=0;i<3&&T(t);i++){mouth('open',1.5,.5);await wait(180);mouth('open',1.5,1.1);await wait(180)}
+ if(!T(t))return;
+ // spit it out + shake head
+ setClass('angry');eyes('sleep');mouth('open',1.5,1.5);
+ await wait(200);if(!T(t))return;
+ setClass('angry shake');
+ await fly([{transform:'translate(262px,296px) rotate(-3deg) scale(1.7)'},{transform:'translate(120px,200px) rotate(-260deg) scale(2.2)',offset:.45},{transform:'translate(40px,450px) rotate(-560deg) scale(2.2)'}],900,'cubic-bezier(.2,.7,.4,1)');if(!T(t))return;
+ await wait(250);if(!T(t))return;
+ f.style.opacity=0;setClass('idle');eyes('open');mouth('smile');
+ await wait(300);if(T(t))set('idle')}
+const L={idle:'Idle',think:'Thinking',sleep:'Sleep',yawn:'Wake yawn',laugh:'Laugh',surprise:'Surprised',sad:'Sad'};
+for(const k in L){const b=document.createElement('button');b.textContent=L[k];b.onclick=()=>set(k);document.getElementById('b').appendChild(b)}
+for(const [n,fn] of [['Munch small file',eatSmall],['Too big: spit',eatBig]]){const b=document.createElement('button');b.className='eat';b.textContent=n;b.onclick=fn;document.getElementById('b').appendChild(b)}
+set('idle');
+</script>

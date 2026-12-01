@@ -1,0 +1,33 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Rock body -->
+    <path android:pathData="M18,62 C12,48 22,26 42,22 C60,18 80,28 82,48 C84,64 72,76 52,77 C36,78 22,74 18,62 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="48" android:startY="18"
+                android:endX="48"   android:endY="78">
+                <item android:offset="0" android:color="#FFA9B4C2"/>
+                <item android:offset="1" android:color="#FF7C8B9E"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Highlight streak -->
+    <path
+        android:pathData="M30,40 C34,32 44,29 52,31"
+        android:strokeColor="#FFD5DCE5"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"/>
+
+    <!-- Texture dots: (60,58,r3), (44,64,r2.2), (66,44,r2) -->
+    <path android:pathData="M57,58 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0" android:fillColor="#FF66758A"/>
+    <path android:pathData="M41.8,64 a2.2,2.2 0 1 0 4.4,0 a2.2,2.2 0 1 0 -4.4,0" android:fillColor="#FF66758A"/>
+    <path android:pathData="M64,44 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0" android:fillColor="#FF66758A"/>
+</vector>

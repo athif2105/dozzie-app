@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Crescent moon -->
+    <path
+        android:pathData="M270,70 A190,190 0 1,0 442,346 A150,150 0 0,1 270,70 Z"
+        android:fillColor="#F4C96B"/>
+
+    <!-- Moon shading -->
+    <path
+        android:pathData="M150,330 C170,392 240,436 322,424 C252,436 176,398 150,330 Z"
+        android:fillColor="#E6AE45"
+        android:fillAlpha="0.8"/>
+
+    <!-- Moon surface spots -->
+    <path android:pathData="M176,250 m-20,0 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0" android:fillColor="#E6AE45" android:fillAlpha="0.55"/>
+    <path android:pathData="M216,364 m-14,0 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0" android:fillColor="#E6AE45" android:fillAlpha="0.55"/>
+    <path android:pathData="M262,150 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" android:fillColor="#E6AE45" android:fillAlpha="0.55"/>
+
+    <!-- Moon highlight -->
+    <path
+        android:pathData="M150,190 C176,140 214,112 246,100"
+        android:strokeColor="#99FFFFFF"
+        android:strokeWidth="14"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent"/>
+
+    <!-- Z (large) -->
+    <path
+        android:pathData="M340,150 h54 l-54,62 h54"
+        android:strokeColor="#7C8B9E"
+        android:strokeWidth="20"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent"/>
+
+    <!-- Z (small) -->
+    <path
+        android:pathData="M410,238 h34 l-34,40 h34"
+        android:strokeColor="#7C8B9E"
+        android:strokeWidth="15"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent"/>
+
+    <!-- Sparkle -->
+    <path
+        android:pathData="M420,360 Q424,388 452,392 Q424,396 420,424 Q416,396 388,392 Q416,388 420,360 Z"
+        android:fillColor="#FFAE9E"/>
+
+</vector>

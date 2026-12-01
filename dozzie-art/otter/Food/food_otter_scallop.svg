@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <ellipse cx="256" cy="458" rx="130" ry="18" fill="#2E3642" fill-opacity="0.10"/>
+  <path d="M 256 412 L 92 280 C 62 190 170 104 256 104 C 342 104 450 190 420 280 Z" fill="#F6C3AE"/>
+  <path d="M 256 412 L 92 280 C 80 250 80 234 84 220 C 120 250 190 280 256 280 C 322 280 392 250 428 220 C 432 234 432 250 420 280 Z" fill="#EFAE93" fill-opacity="0.7"/>
+  <path d="M 256 408 L 121 215" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 151 169" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 197 137" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 253 125" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 310 135" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 358 165" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/><path d="M 256 408 L 390 211" stroke="#E39A80" stroke-width="8" stroke-linecap="round"/>
+  <path d="M 214 428 H 298 C 306 428 310 412 298 404 H 214 C 202 412 206 428 214 428 Z" fill="#E39A80"/>
+  <ellipse cx="190" cy="168" rx="46" ry="14" transform="rotate(-38 190 168)" fill="#FFFFFF" fill-opacity="0.45"/>
+</svg>

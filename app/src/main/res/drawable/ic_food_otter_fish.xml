@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+
+    <path android:pathData="M256,458 m-130,0 a130,18 0 1,0 260,0 a130,18 0 1,0 -260,0" android:fillColor="#1A2E3642"/>
+
+    <path android:pathData="M380,250 L458,170 C440,230 440,270 458,330 Z" android:fillColor="#4F9FD0"/>
+    <path android:pathData="M220,176 C250,118 300,118 326,172 Z" android:fillColor="#4F9FD0"/>
+    <path android:pathData="M78,250 C130,146 300,138 392,250 C300,362 130,354 78,250 Z" android:fillColor="#6FB7E0"/>
+    <path android:pathData="M100,262 C170,336 300,344 384,256 C300,304 170,300 100,262 Z" android:fillColor="#D9EFFA"/>
+
+    <path android:pathData="M250,190 Q276,250 250,312" android:strokeColor="#4F9FD0" android:strokeWidth="9" android:strokeLineCap="round" android:fillColor="@android:color/transparent"/>
+    <path android:pathData="M296,196 Q318,250 296,306" android:strokeColor="#4F9FD0" android:strokeWidth="9" android:strokeLineCap="round" android:fillColor="@android:color/transparent"/>
+    <path android:pathData="M196,200 Q214,250 196,304" android:strokeColor="#4F9FD0" android:strokeWidth="9" android:strokeLineCap="round" android:fillColor="@android:color/transparent"/>
+
+    <path android:pathData="M146,232 m-16,0 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0" android:fillColor="#2E3642"/>
+    <path android:pathData="M151,226 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0" android:fillColor="#FFFFFF"/>
+
+    <path android:pathData="M100,266 Q116,276 134,268" android:strokeColor="#2E3642" android:strokeWidth="6" android:strokeLineCap="round" android:fillColor="@android:color/transparent"/>
+
+    <path android:pathData="M150,268 m-14,0 a14,9 0 1,0 28,0 a14,9 0 1,0 -28,0" android:fillColor="#CCFFAE9E"/>
+
+    <group android:rotation="-18" android:pivotX="176" android:pivotY="180">
+        <path android:pathData="M176,180 m-34,0 a34,10 0 1,0 68,0 a34,10 0 1,0 -68,0" android:fillColor="#66FFFFFF"/>
+    </group>
+</vector>

@@ -1,0 +1,36 @@
+# ── Backend secrets & artifacts ──────────────────────────────────────────────
+backend/.env
+backend/**/__pycache__/
+backend/__pycache__/
+backend/.venv/
+backend/venv/
+backend/.pytest_cache/
+backend/**/*.pyc
+backend/*.pyc
+
+# ── Android secrets ───────────────────────────────────────────────────────────
+# local.properties holds developer-local BASE_URL overrides and SDK paths
+local.properties
+
+# Signing keystores — never commit these
+*.jks
+*.keystore
+
+# ── Android build output ──────────────────────────────────────────────────────
+/build/
+app/build/
+.gradle/
+
+# ── Claude Code local config (machine-specific permission allowances) ─────────
+.claude/
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/usage.statistics.xml
+.idea/shelf/
+.idea/caches/
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db

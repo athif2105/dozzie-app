@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Group rotated -6° around (48,48) -->
+    <group
+        android:rotation="-6"
+        android:pivotX="48"
+        android:pivotY="48">
+
+        <!-- Paper body: rect x=22,y=14,w=52,h=68,rx=8 -->
+        <path
+            android:pathData="M30,14 H66 Q74,14 74,22 V74 Q74,82 66,82 H30 Q22,82 22,74 V22 Q22,14 30,14 Z"
+            android:fillColor="#FFFDFBF7"
+            android:strokeColor="#FFC9D2DD"
+            android:strokeWidth="3.5"/>
+
+        <!-- Text lines -->
+        <path android:pathData="M34,34 H62" android:strokeColor="#FF9AA8BA" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"/>
+        <path android:pathData="M34,46 H62" android:strokeColor="#FF9AA8BA" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"/>
+        <path android:pathData="M34,58 H52" android:strokeColor="#FF9AA8BA" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"/>
+
+        <!-- Folded corner -->
+        <path
+            android:pathData="M74,60 L74,74 Q74,82 66,82 L58,82 Z"
+            android:fillColor="#FFE3E9F0"/>
+    </group>
+</vector>

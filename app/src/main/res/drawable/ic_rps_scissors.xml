@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Left blade: rotate(-24, 48, 56) -->
+    <group android:rotation="-24" android:pivotX="48" android:pivotY="56">
+        <path
+            android:pathData="M44,52 L38,8 L50,8 Z"
+            android:fillColor="#FFC9D2DD"
+            android:strokeColor="#FF9AA8BA"
+            android:strokeWidth="2.5"
+            android:strokeLineJoin="round"/>
+    </group>
+
+    <!-- Right blade: rotate(24, 48, 56) -->
+    <group android:rotation="24" android:pivotX="48" android:pivotY="56">
+        <path
+            android:pathData="M52,52 L46,8 L58,8 Z"
+            android:fillColor="#FFDDE4EC"
+            android:strokeColor="#FF9AA8BA"
+            android:strokeWidth="2.5"
+            android:strokeLineJoin="round"/>
+    </group>
+
+    <!-- Center screw: (48,54,r5) -->
+    <path android:pathData="M43,54 a5,5 0 1 0 10,0 a5,5 0 1 0 -10,0" android:fillColor="#FF7C8B9E"/>
+
+    <!-- Left connector blade→ring -->
+    <path android:pathData="M40,66 L46,58" android:strokeColor="#FFFF8F7A" android:strokeWidth="6" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <!-- Right connector blade→ring -->
+    <path android:pathData="M56,66 L50,58" android:strokeColor="#FFFF8F7A" android:strokeWidth="6" android:strokeLineCap="round" android:fillColor="#00000000"/>
+
+    <!-- Left ring: (32,76,r12) -->
+    <path android:pathData="M20,76 a12,12 0 1 0 24,0 a12,12 0 1 0 -24,0" android:fillColor="#00000000" android:strokeColor="#FFFF8F7A" android:strokeWidth="7"/>
+    <!-- Right ring: (64,76,r12) -->
+    <path android:pathData="M52,76 a12,12 0 1 0 24,0 a12,12 0 1 0 -24,0" android:fillColor="#00000000" android:strokeColor="#FFFF8F7A" android:strokeWidth="7"/>
+</vector>

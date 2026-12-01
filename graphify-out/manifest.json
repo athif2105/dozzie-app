@@ -1,0 +1,770 @@
+{
+  ".claude/settings.local.json": {
+    "mtime": 1796027668.7350805,
+    "seen": 1796027811.9054077,
+    "ast_hash": "18115dc64e4c7c507281ce8929828a0a",
+    "semantic_hash": "18115dc64e4c7c507281ce8929828a0a"
+  },
+  "app/build.gradle.kts": {
+    "mtime": 1793689126.893985,
+    "seen": 1796027811.905419,
+    "ast_hash": "44d30a035dc354c05c784156bd4ed5d2",
+    "semantic_hash": "44d30a035dc354c05c784156bd4ed5d2"
+  },
+  "app/src/main/java/com/athif/dozzie/AppLinks.kt": {
+    "mtime": 1795514583.4664166,
+    "seen": 1796027811.9054239,
+    "ast_hash": "d255b80015d3697f3c9d96d8d21caf37",
+    "semantic_hash": "d255b80015d3697f3c9d96d8d21caf37"
+  },
+  "app/src/main/java/com/athif/dozzie/AppPreferences.kt": {
+    "mtime": 1795859425.401199,
+    "seen": 1796027811.905427,
+    "ast_hash": "df9d60c62b3c9aa4bba18b96172c7cb8",
+    "semantic_hash": "df9d60c62b3c9aa4bba18b96172c7cb8"
+  },
+  "app/src/main/java/com/athif/dozzie/AuthScreen.kt": {
+    "mtime": 1795514651.3151677,
+    "seen": 1796027811.9054296,
+    "ast_hash": "c00240b635c9d570d525909a075d0cd2",
+    "semantic_hash": "c00240b635c9d570d525909a075d0cd2"
+  },
+  "app/src/main/java/com/athif/dozzie/Bedtime.kt": {
+    "mtime": 1795502365.3587823,
+    "seen": 1796027811.9054317,
+    "ast_hash": "c06ea5d873493f07ff46f484a3b44954",
+    "semantic_hash": "c06ea5d873493f07ff46f484a3b44954"
+  },
+  "app/src/main/java/com/athif/dozzie/CapybaraCanvas.kt": {
+    "mtime": 1794992208.8259194,
+    "seen": 1796027811.9054348,
+    "ast_hash": "b2fab5f80d50428a4ed1d50d046f9085",
+    "semantic_hash": "b2fab5f80d50428a4ed1d50d046f9085"
+  },
+  "app/src/main/java/com/athif/dozzie/ChatOverlay.kt": {
+    "mtime": 1795865759.4201396,
+    "seen": 1796027811.9054372,
+    "ast_hash": "1d624af871fb220c6cb346aed4b0eceb",
+    "semantic_hash": "1d624af871fb220c6cb346aed4b0eceb"
+  },
+  "app/src/main/java/com/athif/dozzie/ChooseDozzieScreen.kt": {
+    "mtime": 1794991693.661836,
+    "seen": 1796027811.905439,
+    "ast_hash": "828ac0b6e2ca7dd26c663d7537bdfa4a",
+    "semantic_hash": "828ac0b6e2ca7dd26c663d7537bdfa4a"
+  },
+  "app/src/main/java/com/athif/dozzie/DozzieUi.kt": {
+    "mtime": 1793698036.196788,
+    "seen": 1796027811.9054408,
+    "ast_hash": "3ab5b3a48d00c5e15e9215688c9bb030",
+    "semantic_hash": "3ab5b3a48d00c5e15e9215688c9bb030"
+  },
+  "app/src/main/java/com/athif/dozzie/FeedingState.kt": {
+    "mtime": 1793805158.7346692,
+    "seen": 1796027811.9054425,
+    "ast_hash": "836c5a8878cd35f4b8402f80fcdf943c",
+    "semantic_hash": "836c5a8878cd35f4b8402f80fcdf943c"
+  },
+  "app/src/main/java/com/athif/dozzie/FloatFreelyScreen.kt": {
+    "mtime": 1793697004.4109616,
+    "seen": 1796027811.905445,
+    "ast_hash": "c58984678f39c64680479473efe33899",
+    "semantic_hash": "c58984678f39c64680479473efe33899"
+  },
+  "app/src/main/java/com/athif/dozzie/FloatingKoalaService.kt": {
+    "mtime": 1795865729.1402166,
+    "seen": 1796027811.905447,
+    "ast_hash": "8137cee48e0cee82935f326603fbdc33",
+    "semantic_hash": "8137cee48e0cee82935f326603fbdc33"
+  },
+  "app/src/main/java/com/athif/dozzie/FoxCanvas.kt": {
+    "mtime": 1794992208.8248968,
+    "seen": 1796027811.9054487,
+    "ast_hash": "329ce28842eb25fb66ed35a68a590392",
+    "semantic_hash": "329ce28842eb25fb66ed35a68a590392"
+  },
+  "app/src/main/java/com/athif/dozzie/GalleryPickerActivity.kt": {
+    "mtime": 1795864768.0916028,
+    "seen": 1796027811.905451,
+    "ast_hash": "9d9aa2c5a230a1dc1f576408ec5919d6",
+    "semantic_hash": "9d9aa2c5a230a1dc1f576408ec5919d6"
+  },
+  "app/src/main/java/com/athif/dozzie/HomeScreen.kt": {
+    "mtime": 1795514678.9127176,
+    "seen": 1796027811.9054546,
+    "ast_hash": "51d8aae2121388432c4815894adc21e1",
+    "semantic_hash": "51d8aae2121388432c4815894adc21e1"
+  },
+  "app/src/main/java/com/athif/dozzie/KoalaCanvas.kt": {
+    "mtime": 1794992208.8248968,
+    "seen": 1796027811.905458,
+    "ast_hash": "550028886eb60abe8c2cd1211ae6fc39",
+    "semantic_hash": "550028886eb60abe8c2cd1211ae6fc39"
+  },
+  "app/src/main/java/com/athif/dozzie/KoalaRig.kt": {
+    "mtime": 1793607158.511554,
+    "seen": 1796027811.9054613,
+    "ast_hash": "93711b5a87c20c05647bb7df9c3e4ca3",
+    "semantic_hash": "93711b5a87c20c05647bb7df9c3e4ca3"
+  },
+  "app/src/main/java/com/athif/dozzie/MainActivity.kt": {
+    "mtime": 1793688714.2124012,
+    "seen": 1796027811.905465,
+    "ast_hash": "be12c88af37f0df0c3a3105908985e4f",
+    "semantic_hash": "be12c88af37f0df0c3a3105908985e4f"
+  },
+  "app/src/main/java/com/athif/dozzie/MeetDozzieScreen.kt": {
+    "mtime": 1793696472.3477843,
+    "seen": 1796027811.9054728,
+    "ast_hash": "b9d48cfc364bb446f2349decbd17a0b3",
+    "semantic_hash": "b9d48cfc364bb446f2349decbd17a0b3"
+  },
+  "app/src/main/java/com/athif/dozzie/MemoryMatchScreen.kt": {
+    "mtime": 1794808655.9466357,
+    "seen": 1796027811.9054775,
+    "ast_hash": "bb797a67b6d287d08377b1b7ede616de",
+    "semantic_hash": "bb797a67b6d287d08377b1b7ede616de"
+  },
+  "app/src/main/java/com/athif/dozzie/MicPermissionActivity.kt": {
+    "mtime": 1795864737.5688024,
+    "seen": 1796027811.9054816,
+    "ast_hash": "8b0c10bb3643a33f818172844ee6abdd",
+    "semantic_hash": "8b0c10bb3643a33f818172844ee6abdd"
+  },
+  "app/src/main/java/com/athif/dozzie/NavGraph.kt": {
+    "mtime": 1794991678.1831717,
+    "seen": 1796027811.9054878,
+    "ast_hash": "b221ae53cbe0866d478ce67d66a1531b",
+    "semantic_hash": "b221ae53cbe0866d478ce67d66a1531b"
+  },
+  "app/src/main/java/com/athif/dozzie/OtterCanvas.kt": {
+    "mtime": 1794992208.8248968,
+    "seen": 1796027811.905491,
+    "ast_hash": "c80f166753eb8458e255147d8b0a7d85",
+    "semantic_hash": "c80f166753eb8458e255147d8b0a7d85"
+  },
+  "app/src/main/java/com/athif/dozzie/OverlayPermissionScreen.kt": {
+    "mtime": 1795514710.0721183,
+    "seen": 1796027811.905495,
+    "ast_hash": "15ca67e6c5f10e29e096c7c0525a41b9",
+    "semantic_hash": "15ca67e6c5f10e29e096c7c0525a41b9"
+  },
+  "app/src/main/java/com/athif/dozzie/PetAvatar.kt": {
+    "mtime": 1794992194.7538524,
+    "seen": 1796027811.9054987,
+    "ast_hash": "3381c67f704c0cc275422ac07ba25dbd",
+    "semantic_hash": "3381c67f704c0cc275422ac07ba25dbd"
+  },
+  "app/src/main/java/com/athif/dozzie/PetPeekCanvas.kt": {
+    "mtime": 1794803912.7465143,
+    "seen": 1796027811.9055028,
+    "ast_hash": "a784c0b50d1d134b10a1acb21d14d8a1",
+    "semantic_hash": "a784c0b50d1d134b10a1acb21d14d8a1"
+  },
+  "app/src/main/java/com/athif/dozzie/PlayScreen.kt": {
+    "mtime": 1794991717.1533537,
+    "seen": 1796027811.905507,
+    "ast_hash": "bba8917fda24aa985171ecc8834ec258",
+    "semantic_hash": "bba8917fda24aa985171ecc8834ec258"
+  },
+  "app/src/main/java/com/athif/dozzie/RockPaperScissorsScreen.kt": {
+    "mtime": 1794808929.3265998,
+    "seen": 1796027811.9055266,
+    "ast_hash": "f4ea00144c94600e466c770dfdf0e089",
+    "semantic_hash": "f4ea00144c94600e466c770dfdf0e089"
+  },
+  "app/src/main/java/com/athif/dozzie/SettingsScreen.kt": {
+    "mtime": 1795518025.949175,
+    "seen": 1796027811.9055302,
+    "ast_hash": "520574785a347156dcb319ae007dabdb",
+    "semantic_hash": "520574785a347156dcb319ae007dabdb"
+  },
+  "app/src/main/java/com/athif/dozzie/SplashScreen.kt": {
+    "mtime": 1793688706.8024893,
+    "seen": 1796027811.9055338,
+    "ast_hash": "c0f650b843b94d356ef234ef28d6a696",
+    "semantic_hash": "c0f650b843b94d356ef234ef28d6a696"
+  },
+  "app/src/main/java/com/athif/dozzie/TicTacToeScreen.kt": {
+    "mtime": 1794807959.186749,
+    "seen": 1796027811.9055371,
+    "ast_hash": "4a67419c61f803efe097eb792332a73e",
+    "semantic_hash": "4a67419c61f803efe097eb792332a73e"
+  },
+  "app/src/main/java/com/athif/dozzie/Transcriber.kt": {
+    "mtime": 1795865194.4084074,
+    "seen": 1796027811.9055407,
+    "ast_hash": "5067b94a750b08337cb91b4a1883c3cd",
+    "semantic_hash": "5067b94a750b08337cb91b4a1883c3cd"
+  },
+  "app/src/main/java/com/athif/dozzie/WhackAMoleScreen.kt": {
+    "mtime": 1794807178.9495494,
+    "seen": 1796027811.9055443,
+    "ast_hash": "b0b977e364ec078e2ded0890158c3982",
+    "semantic_hash": "b0b977e364ec078e2ded0890158c3982"
+  },
+  "app/src/main/java/com/athif/dozzie/ui/theme/Color.kt": {
+    "mtime": 1793688664.337144,
+    "seen": 1796027811.9055474,
+    "ast_hash": "624cfa8f43fb1a97f4f7fa054a3898e2",
+    "semantic_hash": "624cfa8f43fb1a97f4f7fa054a3898e2"
+  },
+  "app/src/main/java/com/athif/dozzie/ui/theme/Theme.kt": {
+    "mtime": 1793688681.0742497,
+    "seen": 1796027811.90555,
+    "ast_hash": "18941cfe469a7982b40cbdeca564b4e9",
+    "semantic_hash": "18941cfe469a7982b40cbdeca564b4e9"
+  },
+  "app/src/main/java/com/athif/dozzie/ui/theme/Type.kt": {
+    "mtime": 1793688670.7895446,
+    "seen": 1796027811.9055533,
+    "ast_hash": "e5b6e1a4f8510d9df7214ec30b273651",
+    "semantic_hash": "e5b6e1a4f8510d9df7214ec30b273651"
+  },
+  "build.gradle.kts": {
+    "mtime": 1793455227.2425137,
+    "seen": 1796027811.9055567,
+    "ast_hash": "1757c5213d6166250c6848244ac02b36",
+    "semantic_hash": "1757c5213d6166250c6848244ac02b36"
+  },
+  "check_errors.ps1": {
+    "mtime": 1793773200.8347428,
+    "seen": 1796027811.9055603,
+    "ast_hash": "5d1307c28d48a36fa615a3d54e33b3ae",
+    "semantic_hash": "5d1307c28d48a36fa615a3d54e33b3ae"
+  },
+  "check_install.ps1": {
+    "mtime": 1793771623.8701146,
+    "seen": 1796027811.9055636,
+    "ast_hash": "7c409e0d11ab113440057d0c84427044",
+    "semantic_hash": "7c409e0d11ab113440057d0c84427044"
+  },
+  "cold_boot.ps1": {
+    "mtime": 1793771659.591793,
+    "seen": 1796027811.9055667,
+    "ast_hash": "b72f719df39f075ca95062eb45d44781",
+    "semantic_hash": "b72f719df39f075ca95062eb45d44781"
+  },
+  "gradlew": {
+    "mtime": 1793453667.3654647,
+    "seen": 1796027811.9055703,
+    "ast_hash": "266606e78242737ef3da02a80ea0564d",
+    "semantic_hash": "266606e78242737ef3da02a80ea0564d"
+  },
+  "run_build.ps1": {
+    "mtime": 1793771505.1017897,
+    "seen": 1796027811.9055738,
+    "ast_hash": "d9cd15f56cf771debc3de4df6bb2c8ec",
+    "semantic_hash": "d9cd15f56cf771debc3de4df6bb2c8ec"
+  },
+  "settings.gradle.kts": {
+    "mtime": 1793453683.0083385,
+    "seen": 1796027811.9055793,
+    "ast_hash": "ad3afe366ecbcd077c369e81f159e605",
+    "semantic_hash": "ad3afe366ecbcd077c369e81f159e605"
+  },
+  "w.py": {
+    "mtime": 1793776090.5318544,
+    "seen": 1796027811.9055827,
+    "ast_hash": "e3388815eac8df03246d07d932935b51",
+    "semantic_hash": "e3388815eac8df03246d07d932935b51"
+  },
+  "write_otter.py": {
+    "mtime": 1793776142.3656063,
+    "seen": 1796027811.9055862,
+    "ast_hash": "186bdbe41e79ea696410ba0a9e8d2762",
+    "semantic_hash": "186bdbe41e79ea696410ba0a9e8d2762"
+  },
+  "dozzie-art/capybara/capybara_motion_test_v1.html": {
+    "mtime": 1793774903.3427725,
+    "seen": 1796027811.9055898,
+    "ast_hash": "b25e85b196dc714495c047f2e2cb0ca3",
+    "semantic_hash": "b25e85b196dc714495c047f2e2cb0ca3"
+  },
+  "dozzie-art/fox/fox_motion_test_v1.html": {
+    "mtime": 1793777301.1352234,
+    "seen": 1796027811.9055932,
+    "ast_hash": "b9de7e64b2930a60bbef4ab430348fc8",
+    "semantic_hash": "b9de7e64b2930a60bbef4ab430348fc8"
+  },
+  "dozzie-art/koala/koala_motion_test_v5.html": {
+    "mtime": 1793451936.3283393,
+    "seen": 1796027811.9055972,
+    "ast_hash": "08226c832dcd027bebcc23a2fbe786ac",
+    "semantic_hash": "08226c832dcd027bebcc23a2fbe786ac"
+  },
+  "dozzie-art/otter/otter_motion_test_v1.html": {
+    "mtime": 1793774891.0872796,
+    "seen": 1796027811.905601,
+    "ast_hash": "9484536190d592a4cd85f2e682a549e9",
+    "semantic_hash": "9484536190d592a4cd85f2e682a549e9"
+  },
+  "docs/Dozzie App Screens.pdf": {
+    "mtime": 1793619505.7133913,
+    "seen": 1796027811.9056048,
+    "ast_hash": "2128247679e70c49954e98608b4de5c6",
+    "semantic_hash": "2128247679e70c49954e98608b4de5c6"
+  },
+  "docs/Screen Pet App Project Blueprint and Build Curriculum.pdf": {
+    "mtime": 1793451685.4616177,
+    "seen": 1796027811.9056084,
+    "ast_hash": "752e5ad6ec4e2078c6c0183659fd5f19",
+    "semantic_hash": "752e5ad6ec4e2078c6c0183659fd5f19"
+  },
+  "app/src/main/res/drawable/app_logo.png": {
+    "mtime": 1793454059.972951,
+    "seen": 1796027811.905611,
+    "ast_hash": "97eb258fc236b4b04b817c72315103c4",
+    "semantic_hash": "97eb258fc236b4b04b817c72315103c4"
+  },
+  "app/src/main/res/drawable/dozzie_wordmark.png": {
+    "mtime": 1793616908.1529489,
+    "seen": 1796027811.9056134,
+    "ast_hash": "86e39249f27361c22210d87344021e40",
+    "semantic_hash": "86e39249f27361c22210d87344021e40"
+  },
+  "app/src/main/res/drawable/game_memory_match.png": {
+    "mtime": 1793983418.8047082,
+    "seen": 1796027811.9056156,
+    "ast_hash": "2c597f225e66c8d96a864600084102f2",
+    "semantic_hash": "2c597f225e66c8d96a864600084102f2"
+  },
+  "app/src/main/res/drawable/game_rock_paper_scissors.png": {
+    "mtime": 1793983418.6775072,
+    "seen": 1796027811.9056172,
+    "ast_hash": "8977caa224aa0bcc91085ce32b2ce1fd",
+    "semantic_hash": "8977caa224aa0bcc91085ce32b2ce1fd"
+  },
+  "app/src/main/res/drawable/game_tic_tac_toe.png": {
+    "mtime": 1793983418.7449746,
+    "seen": 1796027811.9056191,
+    "ast_hash": "5fa8614a5c5f4eba5c0a1d247d653f48",
+    "semantic_hash": "5fa8614a5c5f4eba5c0a1d247d653f48"
+  },
+  "app/src/main/res/drawable/game_tilt_the_ball.png": {
+    "mtime": 1793983418.8650033,
+    "seen": 1796027811.9056215,
+    "ast_hash": "6dd20ba7b629733ff342cf02c8827473",
+    "semantic_hash": "6dd20ba7b629733ff342cf02c8827473"
+  },
+  "app/src/main/res/drawable/game_whack_a_mole.png": {
+    "mtime": 1794729067.4995682,
+    "seen": 1796027811.9056232,
+    "ast_hash": "f7087d8bbc6a436808ff1df6440f967f",
+    "semantic_hash": "f7087d8bbc6a436808ff1df6440f967f"
+  },
+  "app/src/main/res/drawable/login_koala.png": {
+    "mtime": 1793769210.2331827,
+    "seen": 1796027811.905625,
+    "ast_hash": "1042a2c402b5b29a99b74bd78c0a6603",
+    "semantic_hash": "1042a2c402b5b29a99b74bd78c0a6603"
+  },
+  "app/src/main/res/mipmap-hdpi/ic_launcher.webp": {
+    "mtime": 1793453667.4684646,
+    "seen": 1796027811.9056268,
+    "ast_hash": "39d9bb21eb48f128a71c3f01ad3cd427",
+    "semantic_hash": "39d9bb21eb48f128a71c3f01ad3cd427"
+  },
+  "app/src/main/res/mipmap-hdpi/ic_launcher_round.webp": {
+    "mtime": 1793453667.470482,
+    "seen": 1796027811.905629,
+    "ast_hash": "70d6f58af3c76ee221c829b1ce9daa04",
+    "semantic_hash": "70d6f58af3c76ee221c829b1ce9daa04"
+  },
+  "app/src/main/res/mipmap-mdpi/ic_launcher.webp": {
+    "mtime": 1793453667.5259109,
+    "seen": 1796027811.9056315,
+    "ast_hash": "d2acce71c7b46e5e9540d23a9f7b2166",
+    "semantic_hash": "d2acce71c7b46e5e9540d23a9f7b2166"
+  },
+  "app/src/main/res/mipmap-mdpi/ic_launcher_round.webp": {
+    "mtime": 1793453667.52819,
+    "seen": 1796027811.9056332,
+    "ast_hash": "6376acb48f96a855ee95c113cd7fd616",
+    "semantic_hash": "6376acb48f96a855ee95c113cd7fd616"
+  },
+  "app/src/main/res/mipmap-xhdpi/ic_launcher.webp": {
+    "mtime": 1793453667.5787618,
+    "seen": 1796027811.9056354,
+    "ast_hash": "bd087d80b70bec05a43c745f29dc3ffc",
+    "semantic_hash": "bd087d80b70bec05a43c745f29dc3ffc"
+  },
+  "app/src/main/res/mipmap-xhdpi/ic_launcher_round.webp": {
+    "mtime": 1793453667.5807626,
+    "seen": 1796027811.905637,
+    "ast_hash": "7479edd56ab712609f030054bffd7263",
+    "semantic_hash": "7479edd56ab712609f030054bffd7263"
+  },
+  "app/src/main/res/mipmap-xxhdpi/ic_launcher.webp": {
+    "mtime": 1793453667.631243,
+    "seen": 1796027811.905639,
+    "ast_hash": "ea180e8d1a2e8300cc998b987266b736",
+    "semantic_hash": "ea180e8d1a2e8300cc998b987266b736"
+  },
+  "app/src/main/res/mipmap-xxhdpi/ic_launcher_round.webp": {
+    "mtime": 1793453667.634233,
+    "seen": 1796027811.9056406,
+    "ast_hash": "947842742b29eeda80ee0805e1600366",
+    "semantic_hash": "947842742b29eeda80ee0805e1600366"
+  },
+  "app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp": {
+    "mtime": 1793453667.6874235,
+    "seen": 1796027811.9056425,
+    "ast_hash": "54ab624970c86c2146e76b93f27586f7",
+    "semantic_hash": "54ab624970c86c2146e76b93f27586f7"
+  },
+  "app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.webp": {
+    "mtime": 1793453667.6907816,
+    "seen": 1796027811.9056442,
+    "ast_hash": "9ee591be72fb336861a8044086054daa",
+    "semantic_hash": "9ee591be72fb336861a8044086054daa"
+  },
+  "dozzie-art/capybara/Food/food_capybara_grass.svg": {
+    "mtime": 1793803634.66288,
+    "seen": 1796027811.905646,
+    "ast_hash": "33076e144a48310d84f5c42c622f720a",
+    "semantic_hash": "33076e144a48310d84f5c42c622f720a"
+  },
+  "dozzie-art/capybara/Food/food_capybara_lily_pad.svg": {
+    "mtime": 1793803647.9981506,
+    "seen": 1796027811.9056478,
+    "ast_hash": "21a2218dc0b6b78988f60f18108bbffd",
+    "semantic_hash": "21a2218dc0b6b78988f60f18108bbffd"
+  },
+  "dozzie-art/capybara/Food/food_capybara_watermelon.svg": {
+    "mtime": 1793803641.5134003,
+    "seen": 1796027811.9056497,
+    "ast_hash": "24729e3ac220864431f0ddf063982b84",
+    "semantic_hash": "24729e3ac220864431f0ddf063982b84"
+  },
+  "dozzie-art/capybara/capybara_rig_v1.svg": {
+    "mtime": 1793774898.4877253,
+    "seen": 1796027811.905651,
+    "ast_hash": "15fa59d617007aec6d41273d1e0a034e",
+    "semantic_hash": "15fa59d617007aec6d41273d1e0a034e"
+  },
+  "dozzie-art/fox/Food/food_fox_berries.svg": {
+    "mtime": 1793803713.834527,
+    "seen": 1796027811.905653,
+    "ast_hash": "82fe284c7db10c8fa8e1bbd454338801",
+    "semantic_hash": "82fe284c7db10c8fa8e1bbd454338801"
+  },
+  "dozzie-art/fox/Food/food_fox_egg(1).svg": {
+    "mtime": 1793804613.1151543,
+    "seen": 1796027811.9056547,
+    "ast_hash": "72dfcd0bccd13bddf58b87793109c98a",
+    "semantic_hash": "72dfcd0bccd13bddf58b87793109c98a"
+  },
+  "dozzie-art/fox/Food/food_fox_mouse.svg": {
+    "mtime": 1793803705.1131449,
+    "seen": 1796027811.9056566,
+    "ast_hash": "5ba10990ac4f47e79e9a8cd9b938e40f",
+    "semantic_hash": "5ba10990ac4f47e79e9a8cd9b938e40f"
+  },
+  "dozzie-art/fox/fox_rig_v1.svg": {
+    "mtime": 1793777294.9364393,
+    "seen": 1796027811.9056587,
+    "ast_hash": "d062225913771a916d8aa1dedbd547dd",
+    "semantic_hash": "d062225913771a916d8aa1dedbd547dd"
+  },
+  "dozzie-art/home icons/dozzie_icon_feed.svg": {
+    "mtime": 1793799203.6558037,
+    "seen": 1796027811.9056604,
+    "ast_hash": "af8b51dc5d58524684267b88e2e7e541",
+    "semantic_hash": "af8b51dc5d58524684267b88e2e7e541"
+  },
+  "dozzie-art/home icons/dozzie_icon_play.svg": {
+    "mtime": 1793799197.8694518,
+    "seen": 1796027811.9056628,
+    "ast_hash": "f6b6d88ba7a4fdeb73095f4732e731aa",
+    "semantic_hash": "f6b6d88ba7a4fdeb73095f4732e731aa"
+  },
+  "dozzie-art/home icons/dozzie_icon_rest.svg": {
+    "mtime": 1793798757.563834,
+    "seen": 1796027811.9056711,
+    "ast_hash": "abb0088ad6001e07f00cd5b4f5b16ba5",
+    "semantic_hash": "abb0088ad6001e07f00cd5b4f5b16ba5"
+  },
+  "dozzie-art/icons/icon_wake_sunrise.svg": {
+    "mtime": 1794026204.7884457,
+    "seen": 1796027811.905673,
+    "ast_hash": "77c5284b0a8ac7f290174168a700b4c6",
+    "semantic_hash": "77c5284b0a8ac7f290174168a700b4c6"
+  },
+  "dozzie-art/koala/Food/food_koala_eucalyptus_sprig.svg": {
+    "mtime": 1793803573.800361,
+    "seen": 1796027811.9056747,
+    "ast_hash": "49b16514dd49b5e7571f3c877b7a0daa",
+    "semantic_hash": "49b16514dd49b5e7571f3c877b7a0daa"
+  },
+  "dozzie-art/koala/Food/food_koala_gum_blossom.svg": {
+    "mtime": 1793803567.9274218,
+    "seen": 1796027811.9056766,
+    "ast_hash": "cf6b2d98c8e1cd8507fb98a4f1fc614a",
+    "semantic_hash": "cf6b2d98c8e1cd8507fb98a4f1fc614a"
+  },
+  "dozzie-art/koala/Food/food_koala_gumnuts.svg": {
+    "mtime": 1793803557.871235,
+    "seen": 1796027811.9056783,
+    "ast_hash": "d2bdc87f70484e0bc67e6fbf7f0ca452",
+    "semantic_hash": "d2bdc87f70484e0bc67e6fbf7f0ca452"
+  },
+  "dozzie-art/koala/koala_rig_v3.svg": {
+    "mtime": 1793451921.2401886,
+    "seen": 1796027811.9056802,
+    "ast_hash": "4ca045bfe8dbf748c05c870a1b12995c",
+    "semantic_hash": "4ca045bfe8dbf748c05c870a1b12995c"
+  },
+  "dozzie-art/otter/Food/food_otter_crab.svg": {
+    "mtime": 1793803609.5826151,
+    "seen": 1796027811.905684,
+    "ast_hash": "f279566c1b678c6186e7dee0a70e93ef",
+    "semantic_hash": "f279566c1b678c6186e7dee0a70e93ef"
+  },
+  "dozzie-art/otter/Food/food_otter_fish.svg": {
+    "mtime": 1793803600.36031,
+    "seen": 1796027811.905686,
+    "ast_hash": "f90989330d494117e45a81849a0583e5",
+    "semantic_hash": "f90989330d494117e45a81849a0583e5"
+  },
+  "dozzie-art/otter/Food/food_otter_scallop.svg": {
+    "mtime": 1793803614.9832125,
+    "seen": 1796027811.9056878,
+    "ast_hash": "3627b6508ecf04aaa1bacb0a5a834253",
+    "semantic_hash": "3627b6508ecf04aaa1bacb0a5a834253"
+  },
+  "dozzie-art/otter/otter_rig_v1.svg": {
+    "mtime": 1793774885.4048204,
+    "seen": 1796027811.9056897,
+    "ast_hash": "1a3e56dc5f2d3d34763da52f6898ba07",
+    "semantic_hash": "1a3e56dc5f2d3d34763da52f6898ba07"
+  },
+  "dozzie-art/paws/paw_capybara.png": {
+    "mtime": 1794024651.962902,
+    "seen": 1796027811.9056916,
+    "ast_hash": "6eaeea6e2e033aad6e013146e963d08a",
+    "semantic_hash": "6eaeea6e2e033aad6e013146e963d08a"
+  },
+  "dozzie-art/paws/paw_capybara.svg": {
+    "mtime": 1794024650.7281046,
+    "seen": 1796027811.9056935,
+    "ast_hash": "849dc3ebc7d1814b4552f83940700caf",
+    "semantic_hash": "849dc3ebc7d1814b4552f83940700caf"
+  },
+  "dozzie-art/paws/paw_capybara_mask.svg": {
+    "mtime": 1794024651.2400074,
+    "seen": 1796027811.9056954,
+    "ast_hash": "8f0e72d19024b4d755cdedee6c48155f",
+    "semantic_hash": "8f0e72d19024b4d755cdedee6c48155f"
+  },
+  "dozzie-art/paws/paw_fox.png": {
+    "mtime": 1794024654.788792,
+    "seen": 1796027811.9056973,
+    "ast_hash": "b5dd7228008b6c3db0e445be3451e247",
+    "semantic_hash": "b5dd7228008b6c3db0e445be3451e247"
+  },
+  "dozzie-art/paws/paw_fox.svg": {
+    "mtime": 1794024652.7526748,
+    "seen": 1796027811.9056993,
+    "ast_hash": "117a1f2735e24d4254570bc84ba7d23d",
+    "semantic_hash": "117a1f2735e24d4254570bc84ba7d23d"
+  },
+  "dozzie-art/paws/paw_fox_mask.svg": {
+    "mtime": 1794024653.4536152,
+    "seen": 1796027811.9057012,
+    "ast_hash": "bd1c199113e051a5f18350a0dcde5ef3",
+    "semantic_hash": "bd1c199113e051a5f18350a0dcde5ef3"
+  },
+  "dozzie-art/paws/paw_koala.png": {
+    "mtime": 1794024647.2193737,
+    "seen": 1796027811.9057028,
+    "ast_hash": "b9accc4135bad306f14551c8fe173305",
+    "semantic_hash": "b9accc4135bad306f14551c8fe173305"
+  },
+  "dozzie-art/paws/paw_koala.svg": {
+    "mtime": 1794024646.098181,
+    "seen": 1796027811.905705,
+    "ast_hash": "f9de4bc773715705dbcf33a2506e1bca",
+    "semantic_hash": "f9de4bc773715705dbcf33a2506e1bca"
+  },
+  "dozzie-art/paws/paw_koala_mask.svg": {
+    "mtime": 1794024646.606985,
+    "seen": 1796027811.9057064,
+    "ast_hash": "f365b5343d67a294c00fb05b3f24a071",
+    "semantic_hash": "f365b5343d67a294c00fb05b3f24a071"
+  },
+  "dozzie-art/paws/paw_otter.png": {
+    "mtime": 1794024713.9558802,
+    "seen": 1796027811.9057083,
+    "ast_hash": "92aaff0a656934e8e78b433e5bf5ecf3",
+    "semantic_hash": "92aaff0a656934e8e78b433e5bf5ecf3"
+  },
+  "dozzie-art/paws/paw_otter.svg": {
+    "mtime": 1794024713.1480348,
+    "seen": 1796027811.9057102,
+    "ast_hash": "8cf662cfdee9a225cf4ae121041560d0",
+    "semantic_hash": "8cf662cfdee9a225cf4ae121041560d0"
+  },
+  "dozzie-art/paws/paw_otter_mask.svg": {
+    "mtime": 1794024648.6688557,
+    "seen": 1796027811.9057121,
+    "ast_hash": "aeab22248977b1420b63c7b93932d759",
+    "semantic_hash": "aeab22248977b1420b63c7b93932d759"
+  },
+  "dozzie-art/play/game_memory_match.png": {
+    "mtime": 1793982981.892867,
+    "seen": 1796027811.905714,
+    "ast_hash": "2c597f225e66c8d96a864600084102f2",
+    "semantic_hash": "2c597f225e66c8d96a864600084102f2"
+  },
+  "dozzie-art/play/game_memory_match.svg": {
+    "mtime": 1793982979.8512738,
+    "seen": 1796027811.9057155,
+    "ast_hash": "7b21247029dd3e32c44370bd0d478d08",
+    "semantic_hash": "7b21247029dd3e32c44370bd0d478d08"
+  },
+  "dozzie-art/play/game_rock_paper_scissors.png": {
+    "mtime": 1793982980.8415742,
+    "seen": 1796027811.9057178,
+    "ast_hash": "8977caa224aa0bcc91085ce32b2ce1fd",
+    "semantic_hash": "8977caa224aa0bcc91085ce32b2ce1fd"
+  },
+  "dozzie-art/play/game_rock_paper_scissors.svg": {
+    "mtime": 1793982978.5368388,
+    "seen": 1796027811.9057195,
+    "ast_hash": "8b04660bd6b82b14e4467ff3ee2754f2",
+    "semantic_hash": "8b04660bd6b82b14e4467ff3ee2754f2"
+  },
+  "dozzie-art/play/game_tic_tac_toe.png": {
+    "mtime": 1793982981.4036407,
+    "seen": 1796027811.9057214,
+    "ast_hash": "5fa8614a5c5f4eba5c0a1d247d653f48",
+    "semantic_hash": "5fa8614a5c5f4eba5c0a1d247d653f48"
+  },
+  "dozzie-art/play/game_tic_tac_toe.svg": {
+    "mtime": 1793982979.4564588,
+    "seen": 1796027811.9057229,
+    "ast_hash": "20ed8b90eb707eb6b48b86ae1b73e8f7",
+    "semantic_hash": "20ed8b90eb707eb6b48b86ae1b73e8f7"
+  },
+  "dozzie-art/play/game_tilt_phone.png": {
+    "mtime": 1793984430.182892,
+    "seen": 1796027811.9057248,
+    "ast_hash": "bc0b872d26a9ba22f207c2b84ff13b24",
+    "semantic_hash": "bc0b872d26a9ba22f207c2b84ff13b24"
+  },
+  "dozzie-art/play/game_tilt_phone.svg": {
+    "mtime": 1793984429.603668,
+    "seen": 1796027811.9057264,
+    "ast_hash": "8d2212205cf6e3cfbe64566841a342c9",
+    "semantic_hash": "8d2212205cf6e3cfbe64566841a342c9"
+  },
+  "dozzie-art/play/game_tilt_the_ball.png": {
+    "mtime": 1793983065.2791564,
+    "seen": 1796027811.9057283,
+    "ast_hash": "6dd20ba7b629733ff342cf02c8827473",
+    "semantic_hash": "6dd20ba7b629733ff342cf02c8827473"
+  },
+  "dozzie-art/play/game_tilt_the_ball.svg": {
+    "mtime": 1793983064.7641222,
+    "seen": 1796027811.9057298,
+    "ast_hash": "79d1430ba874984df9eb16445a4f97cf",
+    "semantic_hash": "79d1430ba874984df9eb16445a4f97cf"
+  },
+  "dozzie-art/rps/rps_paper.svg": {
+    "mtime": 1794052434.246997,
+    "seen": 1796027811.9057317,
+    "ast_hash": "fc144ee60f974329942225adedee0b2b",
+    "semantic_hash": "fc144ee60f974329942225adedee0b2b"
+  },
+  "dozzie-art/rps/rps_rock.svg": {
+    "mtime": 1794052433.8771124,
+    "seen": 1796027811.9057333,
+    "ast_hash": "2b6d1ec894632520567b741588478d50",
+    "semantic_hash": "2b6d1ec894632520567b741588478d50"
+  },
+  "dozzie-art/rps/rps_scissors.svg": {
+    "mtime": 1794052490.879875,
+    "seen": 1796027811.9057353,
+    "ast_hash": "7f4aff927c5feaf4ea59c271bb4324f7",
+    "semantic_hash": "7f4aff927c5feaf4ea59c271bb4324f7"
+  },
+  "logo/dozzie_logo_koala_o.png": {
+    "mtime": 1793454228.856012,
+    "seen": 1796027811.9057367,
+    "ast_hash": "2654f92f5ad524a3deeeaa6001f45fca",
+    "semantic_hash": "2654f92f5ad524a3deeeaa6001f45fca"
+  },
+  "logo/dozzie_logo_koala_o_transparent.png": {
+    "mtime": 1793454234.5974996,
+    "seen": 1796027811.9057386,
+    "ast_hash": "c2c49c6b2623ee9cd5f1060ac1f49fd0",
+    "semantic_hash": "c2c49c6b2623ee9cd5f1060ac1f49fd0"
+  },
+  "logo/dozzie_logo_stacked_final.png": {
+    "mtime": 1793454114.6719017,
+    "seen": 1796027811.9057403,
+    "ast_hash": "15943074a5f8c77f17bfaae507fd44f1",
+    "semantic_hash": "15943074a5f8c77f17bfaae507fd44f1"
+  },
+  "logo/dozzie_logo_stacked_transparent.png": {
+    "mtime": 1793454059.972951,
+    "seen": 1796027811.9057422,
+    "ast_hash": "97eb258fc236b4b04b817c72315103c4",
+    "semantic_hash": "97eb258fc236b4b04b817c72315103c4"
+  },
+  "logo/dozzie_wordmark.png": {
+    "mtime": 1793454060.8268442,
+    "seen": 1796027811.9057438,
+    "ast_hash": "86e39249f27361c22210d87344021e40",
+    "semantic_hash": "86e39249f27361c22210d87344021e40"
+  },
+  "logo/login-koala.png": {
+    "mtime": 1793698323.029389,
+    "seen": 1796027811.9057457,
+    "ast_hash": "1042a2c402b5b29a99b74bd78c0a6603",
+    "semantic_hash": "1042a2c402b5b29a99b74bd78c0a6603"
+  },
+  "screen images/1 \u00b7 Onboarding Meet Dozzie@2x.png": {
+    "mtime": 1793620297.03052,
+    "seen": 1796027811.905749,
+    "ast_hash": "aa96fa8cf161834cbb59aa41ef3b0d42",
+    "semantic_hash": "aa96fa8cf161834cbb59aa41ef3b0d42"
+  },
+  "screen images/2 \u00b7 Onboarding Float freely@2x.png": {
+    "mtime": 1793620324.0758953,
+    "seen": 1796027811.9057512,
+    "ast_hash": "ce5c39d8dd6e79af85d03810e739e2eb",
+    "semantic_hash": "ce5c39d8dd6e79af85d03810e739e2eb"
+  },
+  "screen images/3 \u00b7 Sign in@2x.png": {
+    "mtime": 1793620332.5926554,
+    "seen": 1796027811.9057531,
+    "ast_hash": "1b140d2fae277fa8ae8c71daccfb5d3f",
+    "semantic_hash": "1b140d2fae277fa8ae8c71daccfb5d3f"
+  },
+  "screen images/4 \u00b7 Choose your Dozzie@2x.png": {
+    "mtime": 1793620341.8095784,
+    "seen": 1796027811.9057553,
+    "ast_hash": "8b3c5f7b09260602cbd0e61854b8c19b",
+    "semantic_hash": "8b3c5f7b09260602cbd0e61854b8c19b"
+  },
+  "screen images/5 \u00b7 Allow the bubble@2x.png": {
+    "mtime": 1793620352.1648984,
+    "seen": 1796027811.9057574,
+    "ast_hash": "5ab4c745074110b6e9d4d40609eab73c",
+    "semantic_hash": "5ab4c745074110b6e9d4d40609eab73c"
+  },
+  "screen images/6 \u00b7 Home@2x.png": {
+    "mtime": 1793620358.6552124,
+    "seen": 1796027811.9057596,
+    "ast_hash": "44ef107027c3ef971c7e7a18099d420f",
+    "semantic_hash": "44ef107027c3ef971c7e7a18099d420f"
+  },
+  "screen images/live_current_state.png": {
+    "mtime": 1794390731.431124,
+    "seen": 1796027811.9057612,
+    "ast_hash": "f3b9581c60cdb1665237ef32d3b4840f",
+    "semantic_hash": "f3b9581c60cdb1665237ef32d3b4840f"
+  }
+}
