@@ -14,6 +14,13 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
+/**
+ * [AskRepository.ask] uses withContext(Dispatchers.Default) for the encode step, so JPEG
+ * compression and base64 never run on the caller's dispatcher (Main in FloatingKoalaService).
+ * [askWithBase64] is tested here directly — it is the encode-free path and verifies that
+ * response parsing and error mapping are correct.  The encode path is exercised by
+ * [computeScaledDimensions] tests: they confirm the size-cap logic without needing a Bitmap.
+ */
 class AskRepositoryTest {
 
     private lateinit var server: MockWebServer

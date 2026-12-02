@@ -587,8 +587,13 @@ class FloatingKoalaService : Service() {
 
     private fun onCircleDone(rect: PixelRect) {
         val shot = (circleState as? CircleState.Selecting)?.shot ?: return
-        val crop = android.graphics.Bitmap.createBitmap(shot, rect.left, rect.top, rect.width, rect.height)
-        circleState = CircleState.Cropped(shot, crop)
+        // Bitmap.createBitmap is CPU-bound on a full-screen image; run off Main.
+        serviceScope.launch {
+            val crop = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                android.graphics.Bitmap.createBitmap(shot, rect.left, rect.top, rect.width, rect.height)
+            }
+            circleState = CircleState.Cropped(shot, crop)
+        }
     }
 
     private fun onCircleRedraw() {

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 
 // ── Outcome types ─────────────────────────────────────────────────────────────
@@ -65,7 +67,12 @@ class AskRepository(
             AskRepository(ApiClient.getAskRetrofit(context).create(AskApiService::class.java))
     }
 
-    suspend fun ask(crop: Bitmap): AskOutcome = askWithBase64(encodeImage(crop))
+    suspend fun ask(crop: Bitmap): AskOutcome {
+        // JPEG compress + base64 are CPU-bound; must not block the calling coroutine's
+        // dispatcher (which may be Main).  Encoding is intentionally off the main thread.
+        val base64 = withContext(Dispatchers.Default) { encodeImage(crop) }
+        return askWithBase64(base64)
+    }
 
     // Internal so tests can call it directly without needing a Bitmap
     internal suspend fun askWithBase64(base64: String): AskOutcome = try {
