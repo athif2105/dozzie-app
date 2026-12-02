@@ -136,19 +136,35 @@ async def call_ilmu(
         if question:
             messages.append({"role": "user", "content": question})
 
+    # ILMU_BASE_URL already ends with /v1 — append only /chat/completions
+    url = f"{settings.ILMU_BASE_URL.rstrip('/')}/chat/completions"
+
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
-                f"{settings.ILMU_BASE_URL}/v1/chat/completions",
+                url,
                 headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
                 json={"model": model, "messages": messages, "max_tokens": 600},
             )
             resp.raise_for_status()
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
+        logger.warning(
+            "ILMU timeout model=%s url=%s exc=%s",
+            model, url, type(exc).__name__,
+        )
         raise HTTPException(status_code=502, detail="ILMU request timed out")
-    except httpx.HTTPStatusError:
+    except httpx.HTTPStatusError as exc:
+        body_preview = exc.response.text[:500] if exc.response else ""
+        logger.warning(
+            "ILMU http error status=%s model=%s url=%s body=%r exc=%s",
+            exc.response.status_code, model, url, body_preview, type(exc).__name__,
+        )
         raise HTTPException(status_code=502, detail="ILMU upstream error")
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        logger.warning(
+            "ILMU request error model=%s url=%s exc=%s",
+            model, url, type(exc).__name__,
+        )
         raise HTTPException(status_code=502, detail="ILMU connection error")
 
     raw_text = resp.json()["choices"][0]["message"]["content"]
