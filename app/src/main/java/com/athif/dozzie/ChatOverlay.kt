@@ -167,8 +167,10 @@ internal fun DozzieChatOverlay(
     onClose: () -> Unit,
     onMicGranted: () -> Unit = {},
     onCircle: () -> Unit = {},
-    capturedBitmap: Bitmap? = null,
-    onCaptureClose: () -> Unit = {},
+    circleState: CircleState = CircleState.Idle,
+    onCircleDone: (PixelRect) -> Unit = {},
+    onCircleRedraw: () -> Unit = {},
+    onCircleClose: () -> Unit = {},
     captureNotice: String? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -522,57 +524,19 @@ internal fun DozzieChatOverlay(
             }
         }
 
-        // TODO: temporary capture preview — remove before shipping
-        capturedBitmap?.let { bmp ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication        = null,
-                        onClick           = {},    // absorb taps so they don't reach chips below
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    bitmap             = bmp.asImageBitmap(),
-                    contentDescription = "Screen capture preview",
-                    contentScale       = ContentScale.Fit,
-                    modifier           = Modifier.fillMaxSize(),
-                )
-                // Close button
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(24.dp)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication        = null,
-                            onClick           = onCaptureClose,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector        = Icons.Filled.Close,
-                        contentDescription = "Close preview",
-                        tint               = Color.White,
-                        modifier           = Modifier.size(22.dp),
-                    )
-                }
-                // TODO marker visible only in debug builds
-                androidx.compose.material3.Text(
-                    text     = "TODO: temporary preview",
-                    color    = Color.Yellow,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 24.dp, top = 28.dp),
-                )
-            }
+        // ── Circle-to-select overlays ────────────────────────────────────────
+        when (val cs = circleState) {
+            is CircleState.Idle -> { /* nothing */ }
+            is CircleState.Selecting -> SelectionScreen(
+                shot         = cs.shot,
+                onCancel     = onCircleClose,
+                onCircleDone = onCircleDone,
+            )
+            is CircleState.Cropped -> CroppedPreviewScreen(
+                crop     = cs.crop,
+                onRedraw = onCircleRedraw,
+                onClose  = onCircleClose,
+            )
         }
     }
 }

@@ -86,6 +86,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
+// State machine for the circle-to-select flow driven by FloatingKoalaService.
+sealed class CircleState {
+    object Idle : CircleState()
+    data class Selecting(val shot: android.graphics.Bitmap) : CircleState()
+    data class Cropped(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap) : CircleState()
+}
+
 class FloatingKoalaService : Service() {
 
     companion object {
@@ -138,8 +145,8 @@ class FloatingKoalaService : Service() {
             getMicGranted       = { isMicGranted() },
         )
     }
-    private var capturedBitmap  by mutableStateOf<android.graphics.Bitmap?>(null)
-    private var captureNotice   by mutableStateOf<String?>(null)
+    private var circleState    by mutableStateOf<CircleState>(CircleState.Idle)
+    private var captureNotice  by mutableStateOf<String?>(null)
     private val captureMutex = Mutex()
 
     // Rest: job that wakes the bubble when the rest timer expires
@@ -230,8 +237,8 @@ class FloatingKoalaService : Service() {
     override fun onDestroy() {
         restJob?.cancel()
         serviceScope.cancel()
+        onCircleClose()   // recycles any held bitmaps
         removeChatView()
-        capturedBitmap = null
         captureManager.destroy()
         owner.destroy()
         if (::floatingView.isInitialized) windowManager.removeView(floatingView)
@@ -570,6 +577,35 @@ class FloatingKoalaService : Service() {
         serviceScope.launch { delay(2500L); if (captureNotice == msg) captureNotice = null }
     }
 
+    // ── Circle-to-select state transitions ────────────────────────────────────
+
+    private fun onCircleDone(rect: PixelRect) {
+        val shot = (circleState as? CircleState.Selecting)?.shot ?: return
+        val crop = android.graphics.Bitmap.createBitmap(shot, rect.left, rect.top, rect.width, rect.height)
+        circleState = CircleState.Cropped(shot, crop)
+    }
+
+    private fun onCircleRedraw() {
+        val cs = circleState as? CircleState.Cropped ?: return
+        val crop = cs.crop
+        circleState = CircleState.Selecting(cs.shot)
+        // Recycle the crop if it's not the same object as the shot (aliasing guard)
+        if (crop !== cs.shot) crop.recycle()
+    }
+
+    private fun onCircleClose() {
+        val cs = circleState
+        circleState = CircleState.Idle
+        when (cs) {
+            is CircleState.Selecting -> cs.shot.recycle()
+            is CircleState.Cropped   -> {
+                if (cs.crop !== cs.shot) cs.crop.recycle()
+                cs.shot.recycle()
+            }
+            else -> {}
+        }
+    }
+
     private suspend fun captureScreen() {
         // Single-capture guard: a double-tap should not open two consent dialogs
         // or queue a second capture behind the first.
@@ -593,12 +629,15 @@ class FloatingKoalaService : Service() {
 
             val result = captureManager.grabFrame(
                 hideWindows = { /* already hidden */ },
-                showWindows = { windowsHidden = false; showChatAfterCapture() },
+                showWindows = { /* deferred — restore after state is set */ },
             )
 
             captureResultToNotice(result)?.let { showCaptureNotice(it) }
             if (result is CaptureResult.Success) {
-                capturedBitmap = result.bitmap
+                circleState = CircleState.Selecting(result.bitmap)
+                delay(32L)   // two frames so Compose sees Selecting before the chat un-hides
+                windowsHidden = false
+                showChatAfterCapture()
             }
         } finally {
             // Restore chat and release the lock on every exit path, including
@@ -641,6 +680,14 @@ class FloatingKoalaService : Service() {
         // Overlays avoid the system bars by default on API 30+ — opt out so the
         // frost runs edge-to-edge, behind the status bar and down to the nav bar.
         if (Build.VERSION.SDK_INT >= 30) chatParams.fitInsetsTypes = 0
+        // Render behind display cutouts so the selection canvas covers every pixel
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            chatParams.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            chatParams.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         chatLayoutParams = chatParams
         val view = ComposeView(this).apply {
             owner.attachToView(this)
@@ -649,17 +696,46 @@ class FloatingKoalaService : Service() {
                     // Starts hidden so the entrance animations actually play
                     // after the window is attached, then the service flips it.
                     DozzieChatOverlay(
-                        petId          = petId,
-                        visible        = chatVisible,
-                        onClose        = { closeChat() },
-                        onMicGranted   = { upgradeForegroundForMic() },
-                        onCircle       = { serviceScope.launch { captureScreen() } },
-                        capturedBitmap = capturedBitmap,
-                        onCaptureClose = { capturedBitmap = null },
-                        captureNotice  = captureNotice,
+                        petId         = petId,
+                        visible       = chatVisible,
+                        onClose       = { closeChat() },
+                        onMicGranted  = { upgradeForegroundForMic() },
+                        onCircle      = { serviceScope.launch { captureScreen() } },
+                        circleState   = circleState,
+                        onCircleDone  = { rect -> onCircleDone(rect) },
+                        onCircleRedraw= { onCircleRedraw() },
+                        onCircleClose = { onCircleClose() },
+                        captureNotice = captureNotice,
                     )
                 }
             }
+        }
+        // Back key: cancel circle-select if active, otherwise no-op (chat has its own close button)
+        view.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                event.action == android.view.KeyEvent.ACTION_UP &&
+                circleState !is CircleState.Idle
+            ) {
+                onCircleClose()
+                true
+            } else false
+        }
+        // API 33+: predictive-back system also sends OnBackInvoked for overlay windows
+        if (Build.VERSION.SDK_INT >= 33) {
+            view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                private var registered = false
+                @Suppress("NewApi")
+                override fun onViewAttachedToWindow(v: android.view.View) {
+                    if (registered) return
+                    registered = true
+                    v.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    ) {
+                        if (circleState !is CircleState.Idle) onCircleClose()
+                    }
+                }
+                override fun onViewDetachedFromWindow(v: android.view.View) {}
+            })
         }
         chatOwner = owner
         chatView  = view
