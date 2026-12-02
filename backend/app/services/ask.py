@@ -231,24 +231,27 @@ async def call_ilmu(
 
     # ILMU_BASE_URL already ends with /v1 — append only /chat/completions
     url = f"{settings.ILMU_BASE_URL.rstrip('/')}/chat/completions"
+    effort = settings.ILMU_REASONING_EFFORT
 
+    t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
                 json={
                     "model": model,
                     "messages": messages,
-                    "max_tokens": 2000 if img_b64 else 600,
+                    "max_tokens": 2000 if img_b64 else 1000,
+                    "reasoning_effort": effort,
                     **({"temperature": 0} if img_b64 else {}),
                 },
             )
             resp.raise_for_status()
     except httpx.TimeoutException as exc:
         logger.warning(
-            "ILMU timeout model=%s url=%s exc=%s",
-            model, url, type(exc).__name__,
+            "ILMU timeout model=%s url=%s exc=%s elapsed_ms=%d",
+            model, url, type(exc).__name__, int((time.monotonic() - t0) * 1000),
         )
         raise HTTPException(status_code=502, detail="ILMU request timed out")
     except httpx.HTTPStatusError as exc:
@@ -265,10 +268,21 @@ async def call_ilmu(
         )
         raise HTTPException(status_code=502, detail="ILMU connection error")
 
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
     data = resp.json()
+    usage = data.get("usage") or {}
+    logger.info(
+        "ILMU ok model=%s effort=%s elapsed_ms=%d prompt_tokens=%s completion_tokens=%s",
+        model, effort, elapsed_ms,
+        usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
+    )
+
     raw_text = data["choices"][0]["message"]["content"]
     # Some models return a separate reasoning field — strip it, never expose it
-    reasoning = data["choices"][0]["message"].get("reasoning") or data["choices"][0]["message"].get("reasoning_content")
+    reasoning = (
+        data["choices"][0]["message"].get("reasoning")
+        or data["choices"][0]["message"].get("reasoning_content")
+    )
     if reasoning:
         logger.info("ILMU returned reasoning field (%d chars), discarding", len(str(reasoning)))
 

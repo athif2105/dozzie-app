@@ -194,3 +194,41 @@ def test_followup_uses_chat_model(client):
 
     assert resp.status_code == 200
     assert captured.get("model") == ask_service.settings.ILMU_CHAT_MODEL
+    assert captured.get("reasoning_effort") == ask_service.settings.ILMU_REASONING_EFFORT
+
+
+def test_reasoning_effort_sent_on_image_request(client):
+    captured: dict = {}
+
+    async def fake_post(url, **kwargs):
+        captured.update(kwargs.get("json", {}))
+        return _ilmu_response('{"original": "x", "english": "x", "meaning": "x", "language": "Tamil", "reply": "hi"}')
+
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(side_effect=fake_post)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=instance):
+        resp = client.post("/ask", json={"image_base64": _jpeg_b64()})
+
+    assert resp.status_code == 200
+    assert captured.get("reasoning_effort") == ask_service.settings.ILMU_REASONING_EFFORT
+    assert captured.get("max_tokens") == 2000
+
+
+def test_missing_usage_does_not_crash(client):
+    # Response with no "usage" key — logging must handle it gracefully
+    mock = MagicMock()
+    mock.json.return_value = {"choices": [{"message": {"content": '{"reply": "ok"}'}}]}
+    mock.raise_for_status = MagicMock()
+
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(return_value=mock)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=instance):
+        resp = client.post("/ask", json={"question": "hello"})
+
+    assert resp.status_code == 200
