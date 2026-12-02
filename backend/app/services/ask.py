@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import logging
+import pathlib
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -13,6 +14,8 @@ from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
 
 from app.config import settings
+
+_DEBUG_DIR = pathlib.Path(__file__).parent.parent.parent / "debug"
 
 logger = logging.getLogger(__name__)
 
@@ -78,13 +81,24 @@ def _process_image(image_base64: str) -> str:
 
     w, h = img.size
     long_edge = max(w, h)
+    # Downscale only — never upscale; floor at 1024px so text images aren't shrunk too far
     if long_edge > _MAX_LONG_EDGE:
         scale = _MAX_LONG_EDGE / long_edge
-        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+        new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
+        img = img.resize((new_w, new_h), Image.LANCZOS)
 
     buf = BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=85)
-    return base64.b64encode(buf.getvalue()).decode()
+    img.convert("RGB").save(buf, format="JPEG", quality=90)
+    jpeg_bytes = buf.getvalue()
+
+    if settings.DEBUG_SAVE_IMAGES:
+        _DEBUG_DIR.mkdir(exist_ok=True)
+        dest = _DEBUG_DIR / "last_ask.jpg"
+        dest.write_bytes(jpeg_bytes)
+        fw, fh = img.size
+        logger.info("debug image saved path=%s w=%d h=%d bytes=%d", dest, fw, fh, len(jpeg_bytes))
+
+    return base64.b64encode(jpeg_bytes).decode()
 
 
 def _system_prompt() -> str:
@@ -92,7 +106,11 @@ def _system_prompt() -> str:
     return (
         f"You are Dozzie, a friendly pet companion. Reply in simple English. "
         f"Today's date is {today} (Asia/Kuala_Lumpur), so never call a current date 'future'. "
-        "For images: read the text exactly, translate it, then explain meaning, slang and tone briefly. "
+        "Only transcribe text that is actually visible in the image, exactly as written. "
+        "Never invent or guess words. "
+        "If part of the text is unclear or cut off, say so in 'reply' and transcribe only what you can read. "
+        "Ignore like counts, icons and UI elements. "
+        "Translate the transcribed text to English, then explain its meaning, slang and tone briefly. "
         'Return JSON: {"original": "...", "english": "...", "meaning": "...", "reply": "..."}'
     )
 
@@ -144,7 +162,12 @@ async def call_ilmu(
             resp = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
-                json={"model": model, "messages": messages, "max_tokens": 600},
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "max_tokens": 600,
+                    **({"temperature": 0} if img_b64 else {}),
+                },
             )
             resp.raise_for_status()
     except httpx.TimeoutException as exc:

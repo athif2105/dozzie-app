@@ -1,5 +1,6 @@
 # ── Backend secrets & artifacts ──────────────────────────────────────────────
 backend/.env
+backend/debug/
 backend/**/__pycache__/
 backend/__pycache__/
 backend/.venv/

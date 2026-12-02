@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     ILMU_VISION_MODEL: str = "ilmu-vision-v1.3"
     ILMU_CHAT_MODEL: str = "ilmu-glm-5.3-flash"
 
+    DEBUG_SAVE_IMAGES: bool = False
+
 
 # Single shared instance used throughout the app
 settings = Settings()
