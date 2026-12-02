@@ -104,6 +104,7 @@ def test_rate_limit_returns_429(client):
 # ── 4. JSON fallback ──────────────────────────────────────────────────────────
 
 def test_json_fallback_on_non_json_reply(client):
+    # Plain text with no braces → returned as-is for chat-only requests
     raw = "Here is the translation in plain text."
     with _patch_ilmu(raw):
         resp = client.post("/ask", json={"question": "what is this?"})
@@ -117,6 +118,40 @@ def test_valid_json_reply_is_parsed(client):
         resp = client.post("/ask", json={"question": "translate"})
     assert resp.status_code == 200
     assert resp.json()["original"] == "안녕"
+
+
+# ── 4b. Robust JSON parsing ───────────────────────────────────────────────────
+
+def test_fenced_json_parses(client):
+    payload = {"original": "வணக்கம்", "english": "hello", "meaning": "greeting", "reply": "Hi!"}
+    fenced = f"```json\n{json.dumps(payload)}\n```"
+    with _patch_ilmu(fenced):
+        resp = client.post("/ask", json={"question": "translate"})
+    assert resp.status_code == 200
+    assert resp.json()["original"] == "வணக்கம்"
+
+
+def test_truncated_json_salvages_fields(client):
+    # Simulate a truncated JSON — "reply" key never closed
+    truncated = '{"original": "நன்றி", "english": "thank you", "meaning": "gratitude", "reply": "Sure'
+    with _patch_ilmu(truncated):
+        resp = client.post("/ask", json={"question": "translate"})
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body.get("original") == "நன்றி"
+    assert body.get("english") == "thank you"
+    assert "reply" not in body or "{" not in body.get("reply", "")
+
+
+def test_total_garbage_returns_friendly_reply_no_braces(client):
+    garbage = "xLKJHxxx}{{{broken"
+    with _patch_ilmu(garbage):
+        resp = client.post("/ask", json={"image_base64": _jpeg_b64()})
+    body = resp.json()
+    assert resp.status_code == 200
+    reply = body.get("reply", "")
+    assert "{" not in reply and "}" not in reply
+    assert len(reply) > 0
 
 
 # ── 5. Follow-up path uses chat model ─────────────────────────────────────────

@@ -101,6 +101,72 @@ def _process_image(image_base64: str) -> str:
     return base64.b64encode(jpeg_bytes).decode()
 
 
+_FRIENDLY_FALLBACK = "Dozzie read the text but ran out of space. Try circling a smaller part."
+_KNOWN_FIELDS = ("original", "english", "meaning", "reply")
+
+
+def _parse_reply(raw: str, *, is_image: bool) -> dict:
+    """Extract a JSON dict from the model's reply robustly.
+
+    Strategy (in order):
+    1. Strip markdown code fences and try full parse.
+    2. Find the first '{' … last '}' and try that substring.
+    3. Salvage individual fields from a truncated / broken JSON string.
+    4. If nothing useful found and this is an image request, return friendly fallback.
+       Otherwise return raw text in "reply" (safe for chat-only responses).
+    """
+    import re
+
+    text = raw.strip()
+
+    # 1. Strip ```json … ``` fences
+    fenced = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+    fenced = re.sub(r"\n?```$", "", fenced).strip()
+    try:
+        result = json.loads(fenced)
+        if isinstance(result, dict):
+            result.pop("reasoning", None)
+            result.pop("reasoning_content", None)
+            return result
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Extract first { … last } block
+    start = fenced.find("{")
+    end = fenced.rfind("}")
+    if start != -1 and end > start:
+        try:
+            result = json.loads(fenced[start : end + 1])
+            if isinstance(result, dict):
+                result.pop("reasoning", None)
+                result.pop("reasoning_content", None)
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    # 3. Salvage individual fields from truncated JSON
+    salvaged: dict = {}
+    for field in _KNOWN_FIELDS:
+        # match  "field": "value"  — value may be incomplete if truncated
+        m = re.search(rf'"{field}"\s*:\s*"((?:[^"\\]|\\.)*)"', fenced)
+        if m:
+            salvaged[field] = m.group(1)
+    if salvaged:
+        return salvaged
+
+    # 4. Nothing useful — guard against raw JSON leaking into the card
+    if is_image:
+        logger.warning("ILMU reply unparseable (image): %r", raw[:500])
+        return {"reply": _FRIENDLY_FALLBACK}
+
+    # For chat/follow-up, plain text is fine as long as it has no JSON braces
+    if "{" not in raw and "}" not in raw:
+        return {"reply": raw}
+
+    logger.warning("ILMU reply unparseable (chat): %r", raw[:500])
+    return {"reply": _FRIENDLY_FALLBACK}
+
+
 def _system_prompt() -> str:
     today = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d")
     return (
@@ -165,7 +231,7 @@ async def call_ilmu(
                 json={
                     "model": model,
                     "messages": messages,
-                    "max_tokens": 600,
+                    "max_tokens": 2000 if img_b64 else 600,
                     **({"temperature": 0} if img_b64 else {}),
                 },
             )
@@ -190,12 +256,13 @@ async def call_ilmu(
         )
         raise HTTPException(status_code=502, detail="ILMU connection error")
 
-    raw_text = resp.json()["choices"][0]["message"]["content"]
+    data = resp.json()
+    raw_text = data["choices"][0]["message"]["content"]
+    # Some models return a separate reasoning field — strip it, never expose it
+    reasoning = data["choices"][0]["message"].get("reasoning") or data["choices"][0]["message"].get("reasoning_content")
+    if reasoning:
+        logger.info("ILMU returned reasoning field (%d chars), discarding", len(str(reasoning)))
 
-    try:
-        result = json.loads(raw_text)
-    except (json.JSONDecodeError, KeyError, TypeError):
-        result = {"reply": raw_text}
-
+    result = _parse_reply(raw_text, is_image=bool(img_b64))
     _cache.set(cache_key, result)
     return result

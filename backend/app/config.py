@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # ILMU (YTL AI Labs) — set in .env
     ILMU_API_KEY: str
     ILMU_BASE_URL: str
-    ILMU_VISION_MODEL: str = "ilmu-vision-v1.3"
+    ILMU_VISION_MODEL: str = "ilmu-glm-5.3-flash"
     ILMU_CHAT_MODEL: str = "ilmu-glm-5.3-flash"
 
     DEBUG_SAVE_IMAGES: bool = False
