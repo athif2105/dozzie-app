@@ -102,7 +102,7 @@ def _process_image(image_base64: str) -> str:
 
 
 _FRIENDLY_FALLBACK = "Dozzie read the text but ran out of space. Try circling a smaller part."
-_KNOWN_FIELDS = ("original", "english", "meaning", "reply")
+_KNOWN_FIELDS = ("original", "english", "meaning", "reply", "language")
 
 
 def _parse_reply(raw: str, *, is_image: bool) -> dict:
@@ -174,10 +174,19 @@ def _system_prompt() -> str:
         f"Today's date is {today} (Asia/Kuala_Lumpur), so never call a current date 'future'. "
         "Only transcribe text that is actually visible in the image, exactly as written. "
         "Never invent or guess words. "
-        "If part of the text is unclear or cut off, say so in 'reply' and transcribe only what you can read. "
+        "If part of the text is unclear or cut off, say so plainly in 'reply' and transcribe only what you can read. "
         "Ignore like counts, icons and UI elements. "
-        "Translate the transcribed text to English, then explain its meaning, slang and tone briefly. "
-        'Return JSON: {"original": "...", "english": "...", "meaning": "...", "reply": "..."}'
+        "Rules for each JSON field:\n"
+        "  original: the verbatim transcription.\n"
+        "  english: ONLY the English translation of the original — no commentary, no transliteration, "
+        "no notes about uncertainty, no mention of the script or language name.\n"
+        "  meaning: at most 3 short sentences covering slang, tone and context. "
+        "Put any uncertainty or notes here, not in 'english'.\n"
+        "  language: the name of the language (e.g. Tamil, Malay, Indonesian, Bengali, English). "
+        "Be precise between Malay and Indonesian: Rp/rupiah/UMR/Passpor → Indonesian; RM/pasport → Malay. "
+        "If mixed or unsure, say so (e.g. 'Mixed Malay/English').\n"
+        "  reply: a short friendly response to show the user.\n"
+        'Return JSON: {"original": "...", "english": "...", "meaning": "...", "language": "...", "reply": "..."}'
     )
 
 
