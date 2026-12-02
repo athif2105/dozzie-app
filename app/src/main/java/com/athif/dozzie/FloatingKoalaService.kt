@@ -86,11 +86,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-// State machine for the circle-to-select flow driven by FloatingKoalaService.
+// State machine for the circle-to-select and ask flow.
 sealed class CircleState {
     object Idle : CircleState()
     data class Selecting(val shot: android.graphics.Bitmap) : CircleState()
     data class Cropped(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap) : CircleState()
+    data class Asking(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap) : CircleState()
+    data class Result(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val response: AskResponse) : CircleState()
+    data class Failed(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val kind: AskFailureKind) : CircleState()
 }
 
 class FloatingKoalaService : Service() {
@@ -148,6 +151,8 @@ class FloatingKoalaService : Service() {
     private var circleState    by mutableStateOf<CircleState>(CircleState.Idle)
     private var captureNotice  by mutableStateOf<String?>(null)
     private val captureMutex = Mutex()
+    private val askRepository: AskRepository by lazy { AskRepository.create(this) }
+    private var askJob: kotlinx.coroutines.Job? = null
 
     // Rest: job that wakes the bubble when the rest timer expires
     private var restJob: Job? = null
@@ -236,6 +241,7 @@ class FloatingKoalaService : Service() {
 
     override fun onDestroy() {
         restJob?.cancel()
+        askJob?.cancel(); askJob = null
         serviceScope.cancel()
         onCircleClose()   // recycles any held bitmaps
         removeChatView()
@@ -586,24 +592,75 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onCircleRedraw() {
+        askJob?.cancel(); askJob = null
+        val (shot, crop) = when (val cs = circleState) {
+            is CircleState.Cropped -> Pair(cs.shot, cs.crop)
+            is CircleState.Failed  -> Pair(cs.shot, cs.crop)
+            else                   -> return
+        }
+        circleState = CircleState.Selecting(shot)
+        if (crop !== shot) crop.recycle()
+    }
+
+    // ── Ask flow ──────────────────────────────────────────────────────────────
+
+    private fun onAskConfirm() {
         val cs = circleState as? CircleState.Cropped ?: return
-        val crop = cs.crop
-        circleState = CircleState.Selecting(cs.shot)
-        // Recycle the crop if it's not the same object as the shot (aliasing guard)
-        if (crop !== cs.shot) crop.recycle()
+        startAsk(cs.shot, cs.crop)
+    }
+
+    private fun onAskCancel() {
+        askJob?.cancel(); askJob = null
+        val cs = circleState as? CircleState.Asking ?: return
+        circleState = CircleState.Cropped(cs.shot, cs.crop)
+    }
+
+    private fun onRetry() {
+        val cs = circleState as? CircleState.Failed ?: return
+        startAsk(cs.shot, cs.crop)
+    }
+
+    private fun startAsk(shot: android.graphics.Bitmap, crop: android.graphics.Bitmap) {
+        circleState = CircleState.Asking(shot, crop)
+        askJob = serviceScope.launch {
+            when (val outcome = askRepository.ask(crop)) {
+                is AskOutcome.Success            -> circleState = CircleState.Result(shot, crop, outcome.response)
+                is AskOutcome.Failure.SessionExpired -> {
+                    onCircleClose()
+                    SessionManager.notifySessionExpired()
+                }
+                is AskOutcome.Failure.RateLimited    -> circleState = CircleState.Failed(shot, crop, AskFailureKind.RateLimited)
+                is AskOutcome.Failure.NoNetwork      -> circleState = CircleState.Failed(shot, crop, AskFailureKind.NoNetwork)
+                is AskOutcome.Failure.UpstreamError  -> circleState = CircleState.Failed(shot, crop, AskFailureKind.UpstreamError)
+            }
+        }
     }
 
     private fun onCircleClose() {
+        askJob?.cancel()
+        askJob = null
         val cs = circleState
         circleState = CircleState.Idle
         when (cs) {
             is CircleState.Selecting -> cs.shot.recycle()
-            is CircleState.Cropped   -> {
-                if (cs.crop !== cs.shot) cs.crop.recycle()
-                cs.shot.recycle()
-            }
-            else -> {}
+            is CircleState.Cropped,
+            is CircleState.Asking,
+            is CircleState.Result,
+            is CircleState.Failed    -> recyclePair(cs)
+            is CircleState.Idle      -> {}
         }
+    }
+
+    private fun recyclePair(cs: CircleState) {
+        val (shot, crop) = when (cs) {
+            is CircleState.Cropped -> Pair(cs.shot, cs.crop)
+            is CircleState.Asking  -> Pair(cs.shot, cs.crop)
+            is CircleState.Result  -> Pair(cs.shot, cs.crop)
+            is CircleState.Failed  -> Pair(cs.shot, cs.crop)
+            else                   -> return
+        }
+        if (crop !== shot) crop.recycle()
+        shot.recycle()
     }
 
     private suspend fun captureScreen() {
@@ -696,16 +753,19 @@ class FloatingKoalaService : Service() {
                     // Starts hidden so the entrance animations actually play
                     // after the window is attached, then the service flips it.
                     DozzieChatOverlay(
-                        petId         = petId,
-                        visible       = chatVisible,
-                        onClose       = { closeChat() },
-                        onMicGranted  = { upgradeForegroundForMic() },
-                        onCircle      = { serviceScope.launch { captureScreen() } },
-                        circleState   = circleState,
-                        onCircleDone  = { rect -> onCircleDone(rect) },
-                        onCircleRedraw= { onCircleRedraw() },
-                        onCircleClose = { onCircleClose() },
-                        captureNotice = captureNotice,
+                        petId          = petId,
+                        visible        = chatVisible,
+                        onClose        = { closeChat() },
+                        onMicGranted   = { upgradeForegroundForMic() },
+                        onCircle       = { serviceScope.launch { captureScreen() } },
+                        circleState    = circleState,
+                        onCircleDone   = { rect -> onCircleDone(rect) },
+                        onCircleRedraw = { onCircleRedraw() },
+                        onCircleClose  = { onCircleClose() },
+                        onAskConfirm   = { onAskConfirm() },
+                        onAskCancel    = { onAskCancel() },
+                        onRetry        = { onRetry() },
+                        captureNotice  = captureNotice,
                     )
                 }
             }

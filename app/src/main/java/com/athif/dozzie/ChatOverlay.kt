@@ -171,6 +171,9 @@ internal fun DozzieChatOverlay(
     onCircleDone: (PixelRect) -> Unit = {},
     onCircleRedraw: () -> Unit = {},
     onCircleClose: () -> Unit = {},
+    onAskConfirm: () -> Unit = {},
+    onAskCancel: () -> Unit = {},
+    onRetry: () -> Unit = {},
     captureNotice: String? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -524,18 +527,30 @@ internal fun DozzieChatOverlay(
             }
         }
 
-        // ── Circle-to-select overlays ────────────────────────────────────────
+        // ── Circle-to-select / ask overlays ─────────────────────────────────
         when (val cs = circleState) {
-            is CircleState.Idle -> { /* nothing */ }
+            is CircleState.Idle     -> { /* nothing */ }
             is CircleState.Selecting -> SelectionScreen(
                 shot         = cs.shot,
                 onCancel     = onCircleClose,
                 onCircleDone = onCircleDone,
             )
-            is CircleState.Cropped -> CroppedPreviewScreen(
-                crop     = cs.crop,
-                onRedraw = onCircleRedraw,
-                onClose  = onCircleClose,
+            is CircleState.Cropped  -> CroppedPreviewScreen(
+                crop          = cs.crop,
+                onTranslate   = onAskConfirm,
+                onRedraw      = onCircleRedraw,
+                onClose       = onCircleClose,
+            )
+            is CircleState.Asking   -> AskLoadingScreen(onCancel = onAskCancel)
+            is CircleState.Result   -> ResultCard(
+                response  = cs.response,
+                onClose   = onCircleClose,
+            )
+            is CircleState.Failed   -> AskErrorScreen(
+                kind      = cs.kind,
+                onRetry   = onRetry,
+                onRedraw  = onCircleRedraw,
+                onClose   = onCircleClose,
             )
         }
     }

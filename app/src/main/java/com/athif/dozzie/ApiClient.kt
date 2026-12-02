@@ -4,6 +4,7 @@ import android.content.Context
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.util.concurrent.TimeUnit
 
 /**
  * Singleton Retrofit instance used for all Dozzie API calls.
@@ -22,6 +23,7 @@ object ApiClient {
 
     @Volatile private var _retrofit:     Retrofit?          = null
     @Volatile private var _authenticator: AuthAuthenticator? = null
+    @Volatile private var _askRetrofit:  Retrofit?          = null
 
     /** Exposes the authenticator so Phase 3c can register onRefreshFailed. */
     val authenticator: AuthAuthenticator?
@@ -31,6 +33,33 @@ object ApiClient {
         _retrofit ?: synchronized(this) {
             _retrofit ?: build(context.applicationContext).also { _retrofit = it }
         }
+
+    /**
+     * Returns a Retrofit instance configured with a 40-second read timeout for the
+     * /ask endpoint, sharing the same [AuthInterceptor] and [AuthAuthenticator] as
+     * the main client.
+     */
+    fun getAskRetrofit(context: Context): Retrofit =
+        _askRetrofit ?: synchronized(this) {
+            _askRetrofit ?: buildAsk(context.applicationContext).also { _askRetrofit = it }
+        }
+
+    private fun buildAsk(appContext: Context): Retrofit {
+        // Ensure the main client (and its authenticator) is built first
+        getInstance(appContext)
+        val auth = _authenticator
+        val interceptor = AuthInterceptor(accessToken = { SecureStorage.getAccessToken(appContext) })
+        val askClient = OkHttpClient.Builder()
+            .addInterceptor(interceptor)
+            .apply { if (auth != null) authenticator(auth) }
+            .readTimeout(40L, TimeUnit.SECONDS)
+            .build()
+        return Retrofit.Builder()
+            .baseUrl(BuildConfig.BASE_URL)
+            .client(askClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+    }
 
     private fun build(appContext: Context): Retrofit {
         val interceptor = AuthInterceptor(

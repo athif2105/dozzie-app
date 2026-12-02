@@ -9,15 +9,28 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -312,9 +325,10 @@ internal fun SelectionScreen(
  */
 @Composable
 internal fun CroppedPreviewScreen(
-    crop:     Bitmap,
-    onRedraw: () -> Unit,
-    onClose:  () -> Unit,
+    crop:        Bitmap,
+    onTranslate: () -> Unit,
+    onRedraw:    () -> Unit,
+    onClose:     () -> Unit,
 ) {
     val cropImageBitmap = remember(crop) { crop.asImageBitmap() }
 
@@ -366,9 +380,29 @@ internal fun CroppedPreviewScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 32.dp),
+                    .padding(bottom = 32.dp, start = 16.dp, end = 16.dp),
             ) {
-                // Redraw button
+                // Translate (primary)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(KoalaPeach)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onTranslate,
+                        )
+                        .padding(horizontal = 28.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text       = "Translate",
+                        color      = Color.White,
+                        fontSize   = 16.sp,
+                        fontFamily = Fredoka,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                // Redraw
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
@@ -378,7 +412,7 @@ internal fun CroppedPreviewScreen(
                             indication        = null,
                             onClick           = onRedraw,
                         )
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
                     Text(
                         text       = "Redraw",
@@ -387,8 +421,8 @@ internal fun CroppedPreviewScreen(
                         fontFamily = Fredoka,
                     )
                 }
-                Spacer(Modifier.width(16.dp))
-                // Close button
+                Spacer(Modifier.width(12.dp))
+                // Close
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
@@ -398,7 +432,7 @@ internal fun CroppedPreviewScreen(
                             indication        = null,
                             onClick           = onClose,
                         )
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
                     Text(
                         text       = "Close",
@@ -406,6 +440,249 @@ internal fun CroppedPreviewScreen(
                         fontSize   = 16.sp,
                         fontFamily = Fredoka,
                     )
+                }
+            }
+        }
+    }
+}
+
+// ── AskLoadingScreen ──────────────────────────────────────────────────────────
+
+@Composable
+internal fun AskLoadingScreen(onCancel: () -> Unit) {
+    val transition = rememberInfiniteTransition(label = "spin")
+    val angle by transition.animateFloat(
+        initialValue  = 0f,
+        targetValue   = 360f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label         = "spin",
+    )
+
+    Box(
+        modifier         = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier            = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            Text(
+                text     = "🐾",
+                fontSize = 40.sp,
+                modifier = Modifier.rotate(angle),
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text       = "Dozzie is reading…",
+                color      = Color.White,
+                fontSize   = 17.sp,
+                fontFamily = Nunito,
+            )
+            Spacer(Modifier.height(24.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                        onClick           = onCancel,
+                    )
+                    .padding(horizontal = 28.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text       = "Cancel",
+                    color      = Color.White,
+                    fontSize   = 15.sp,
+                    fontFamily = Fredoka,
+                )
+            }
+        }
+    }
+}
+
+// ── ResultCard ────────────────────────────────────────────────────────────────
+
+@Composable
+internal fun ResultCard(
+    response: AskResponse,
+    onClose:  () -> Unit,
+) {
+    @Suppress("DEPRECATION") val clipboardManager = LocalClipboardManager.current
+    val scrollState      = rememberScrollState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xFFFCF8F5))
+                .padding(24.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState),
+            ) {
+                if (!response.original.isNullOrBlank()) {
+                    SectionLabel("Original")
+                    SectionBody(response.original)
+                    Spacer(Modifier.height(16.dp))
+                }
+                if (!response.english.isNullOrBlank()) {
+                    SectionLabel("English")
+                    SectionBody(response.english)
+                    Spacer(Modifier.height(16.dp))
+                }
+                if (!response.meaning.isNullOrBlank()) {
+                    SectionLabel("What it means")
+                    SectionBody(response.meaning)
+                    Spacer(Modifier.height(16.dp))
+                }
+                if (response.original.isNullOrBlank() &&
+                    response.english.isNullOrBlank() &&
+                    response.meaning.isNullOrBlank()
+                ) {
+                    SectionBody(response.reply)
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row {
+                if (!response.english.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(KoalaPeach)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication        = null,
+                                onClick           = { clipboardManager.setText(AnnotatedString(response.english ?: "")) },
+                            )
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Text("Copy", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(Color(0xFFECE8E3))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onClose,
+                        )
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Text("Close", color = Color(0xFF4A4040), fontSize = 15.sp, fontFamily = Fredoka)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text       = text.uppercase(),
+        fontSize   = 10.sp,
+        fontFamily = Nunito,
+        color      = Color(0xFFB0A8A0),
+        modifier   = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SectionBody(text: String) {
+    Text(
+        text       = text,
+        fontSize   = 16.sp,
+        fontFamily = Nunito,
+        color      = Color(0xFF2C2420),
+    )
+}
+
+// ── AskErrorScreen ────────────────────────────────────────────────────────────
+
+@Composable
+internal fun AskErrorScreen(
+    kind:    AskFailureKind,
+    onRetry: () -> Unit,
+    onRedraw: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val message = when (kind) {
+        AskFailureKind.RateLimited   -> "Dozzie needs a short rest — try again in a minute 🐾"
+        AskFailureKind.NoNetwork     -> "No network connection. Check your connection and retry."
+        AskFailureKind.UpstreamError -> "Dozzie couldn't read that. Try again or redraw."
+    }
+
+    Box(
+        modifier         = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 32.dp),
+        ) {
+            Text(
+                text       = message,
+                color      = Color.White,
+                fontSize   = 16.sp,
+                fontFamily = Nunito,
+            )
+            Spacer(Modifier.height(24.dp))
+            Row {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(KoalaPeach)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onRetry,
+                        )
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                ) {
+                    Text("Retry", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onRedraw,
+                        )
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                ) {
+                    Text("Redraw", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onClose,
+                        )
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                ) {
+                    Text("Close", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
                 }
             }
         }
