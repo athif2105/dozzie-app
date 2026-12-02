@@ -1,10 +1,11 @@
 from fastapi import FastAPI
 
-from app.routers import auth
+from app.routers import auth, ask
 
 app = FastAPI(title="Dozzie API")
 
 app.include_router(auth.router)
+app.include_router(ask.router)
 
 
 @app.get("/health")

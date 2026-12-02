@@ -1,0 +1,147 @@
+"""
+Tests for POST /ask.
+
+The ILMU HTTP call is always mocked — no real network calls are made.
+"""
+import base64
+import json
+from io import BytesIO
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.main import app
+from app.dependencies import get_current_user_id
+import app.services.ask as ask_service
+
+FAKE_USER_ID = "00000000-0000-0000-0000-000000000002"
+
+
+def _jpeg_b64(width: int = 100, height: int = 100) -> str:
+    buf = BytesIO()
+    Image.new("RGB", (width, height), color=(128, 0, 0)).save(buf, format="JPEG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _ilmu_response(text: str) -> MagicMock:
+    mock = MagicMock()
+    mock.json.return_value = {"choices": [{"message": {"content": text}}]}
+    mock.raise_for_status = MagicMock()
+    return mock
+
+
+@pytest.fixture(autouse=True)
+def auth_override():
+    app.dependency_overrides[get_current_user_id] = lambda: FAKE_USER_ID
+    yield
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def clean_state():
+    ask_service._rate_limiter._stamps.clear()
+    ask_service._cache._store.clear()
+    yield
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+def _patch_ilmu(text: str):
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(return_value=_ilmu_response(text))
+    return patch("app.services.ask.httpx.AsyncClient", return_value=instance)
+
+
+# ── 1. Auth required ──────────────────────────────────────────────────────────
+
+def test_auth_required():
+    app.dependency_overrides.clear()
+    c = TestClient(app)
+    resp = c.post("/ask", json={"question": "hello"})
+    assert resp.status_code in (401, 403)  # HTTPBearer raises 403; some FastAPI versions map to 401
+
+
+# ── 2. Bad image rejected ─────────────────────────────────────────────────────
+
+def test_bad_base64_rejected(client):
+    resp = client.post("/ask", json={"image_base64": "!!!not-base64!!!"})
+    assert resp.status_code == 400
+
+
+def test_oversized_image_rejected(client):
+    # Create a base64 string that decodes to more than 3 MB
+    big = base64.b64encode(b"x" * (3 * 1024 * 1024 + 1)).decode()
+    resp = client.post("/ask", json={"image_base64": big})
+    assert resp.status_code == 400
+
+
+def test_non_image_bytes_rejected(client):
+    not_an_image = base64.b64encode(b"this is not an image").decode()
+    resp = client.post("/ask", json={"image_base64": not_an_image})
+    assert resp.status_code == 400
+
+
+# ── 3. Rate limit ─────────────────────────────────────────────────────────────
+
+def test_rate_limit_returns_429(client):
+    with patch.object(
+        ask_service._rate_limiter,
+        "check",
+        side_effect=HTTPException(status_code=429, detail="Rate limit exceeded"),
+    ):
+        resp = client.post("/ask", json={"question": "hello"})
+    assert resp.status_code == 429
+
+
+# ── 4. JSON fallback ──────────────────────────────────────────────────────────
+
+def test_json_fallback_on_non_json_reply(client):
+    raw = "Here is the translation in plain text."
+    with _patch_ilmu(raw):
+        resp = client.post("/ask", json={"question": "what is this?"})
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == raw
+
+
+def test_valid_json_reply_is_parsed(client):
+    payload = {"original": "안녕", "english": "hello", "meaning": "greeting", "reply": "Hi!"}
+    with _patch_ilmu(json.dumps(payload)):
+        resp = client.post("/ask", json={"question": "translate"})
+    assert resp.status_code == 200
+    assert resp.json()["original"] == "안녕"
+
+
+# ── 5. Follow-up path uses chat model ─────────────────────────────────────────
+
+def test_followup_uses_chat_model(client):
+    captured: dict = {}
+
+    async def fake_post(url, **kwargs):
+        captured.update(kwargs.get("json", {}))
+        return _ilmu_response('{"reply": "Sure!"}')
+
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(side_effect=fake_post)
+
+    history = [
+        {"role": "user", "content": "What does this mean?"},
+        {"role": "assistant", "content": "It means hello."},
+    ]
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=instance):
+        resp = client.post(
+            "/ask", json={"question": "Tell me more", "history": history}
+        )
+
+    assert resp.status_code == 200
+    assert captured.get("model") == ask_service.settings.ILMU_CHAT_MODEL

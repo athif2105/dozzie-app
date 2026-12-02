@@ -1,0 +1,162 @@
+import base64
+import hashlib
+import json
+import logging
+import time
+from collections import defaultdict
+from datetime import datetime
+from io import BytesIO
+from zoneinfo import ZoneInfo
+
+import httpx
+from fastapi import HTTPException
+from PIL import Image, UnidentifiedImageError
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+_MAX_IMAGE_BYTES = 3 * 1024 * 1024
+_MAX_LONG_EDGE = 1280
+_RATE_PER_MINUTE = 20
+_RATE_PER_DAY = 200
+_CACHE_TTL = 600
+
+
+class _RateLimiter:
+    def __init__(self):
+        self._stamps: dict[str, list[float]] = defaultdict(list)
+
+    def check(self, user_id: str) -> None:
+        now = time.time()
+        stamps = self._stamps[user_id]
+        stamps[:] = [t for t in stamps if now - t < 86400]
+        per_minute = sum(1 for t in stamps if now - t < 60)
+        if per_minute >= _RATE_PER_MINUTE or len(stamps) >= _RATE_PER_DAY:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+        stamps.append(now)
+
+
+class _Cache:
+    def __init__(self):
+        self._store: dict[tuple, tuple] = {}
+
+    def get(self, key: tuple) -> dict | None:
+        entry = self._store.get(key)
+        if entry and time.time() < entry[1]:
+            return entry[0]
+        return None
+
+    def set(self, key: tuple, value: dict) -> None:
+        self._store[key] = (value, time.time() + _CACHE_TTL)
+
+
+_rate_limiter = _RateLimiter()
+_cache = _Cache()
+
+
+def _process_image(image_base64: str) -> str:
+    try:
+        raw = base64.b64decode(image_base64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 encoding")
+
+    if len(raw) > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image exceeds 3 MB")
+
+    try:
+        img = Image.open(BytesIO(raw))
+        img.verify()
+        img = Image.open(BytesIO(raw))  # re-open after verify() exhausts the stream
+    except UnidentifiedImageError:
+        raise HTTPException(status_code=400, detail="Cannot decode image")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Cannot decode image")
+
+    if img.format not in ("JPEG", "PNG"):
+        raise HTTPException(status_code=400, detail="Image must be JPEG or PNG")
+
+    w, h = img.size
+    long_edge = max(w, h)
+    if long_edge > _MAX_LONG_EDGE:
+        scale = _MAX_LONG_EDGE / long_edge
+        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+
+    buf = BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _system_prompt() -> str:
+    today = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d")
+    return (
+        f"You are Dozzie, a friendly pet companion. Reply in simple English. "
+        f"Today's date is {today} (Asia/Kuala_Lumpur), so never call a current date 'future'. "
+        "For images: read the text exactly, translate it, then explain meaning, slang and tone briefly. "
+        'Return JSON: {"original": "...", "english": "...", "meaning": "...", "reply": "..."}'
+    )
+
+
+async def call_ilmu(
+    user_id: str,
+    question: str | None,
+    image_base64: str | None,
+    history: list[dict],
+) -> dict:
+    _rate_limiter.check(user_id)
+
+    img_b64 = _process_image(image_base64) if image_base64 else None
+
+    img_hash = (
+        hashlib.sha256(image_base64.encode()).hexdigest() if image_base64 else None
+    )
+    cache_key = (user_id, img_hash, question)
+    cached = _cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    sys_prompt = _system_prompt()
+
+    if img_b64:
+        model = settings.ILMU_VISION_MODEL
+        content: list[dict] = [
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}}
+        ]
+        if question:
+            content.append({"type": "text", "text": question})
+        messages = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": content},
+        ]
+    else:
+        model = settings.ILMU_CHAT_MODEL
+        messages = [{"role": "system", "content": sys_prompt}]
+        for item in history[-6:]:
+            messages.append({"role": item["role"], "content": item["content"]})
+        if question:
+            messages.append({"role": "user", "content": question})
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{settings.ILMU_BASE_URL}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
+                json={"model": model, "messages": messages, "max_tokens": 600},
+            )
+            resp.raise_for_status()
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=502, detail="ILMU request timed out")
+    except httpx.HTTPStatusError:
+        raise HTTPException(status_code=502, detail="ILMU upstream error")
+    except httpx.RequestError:
+        raise HTTPException(status_code=502, detail="ILMU connection error")
+
+    raw_text = resp.json()["choices"][0]["message"]["content"]
+
+    try:
+        result = json.loads(raw_text)
+    except (json.JSONDecodeError, KeyError, TypeError):
+        result = {"reply": raw_text}
+
+    _cache.set(cache_key, result)
+    return result

@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     # Google OAuth 2.0 Web Client ID — set in .env
     GOOGLE_CLIENT_ID: str
 
+    # ILMU (YTL AI Labs) — set in .env
+    ILMU_API_KEY: str
+    ILMU_BASE_URL: str
+    ILMU_VISION_MODEL: str = "ilmu-vision-v1.3"
+    ILMU_CHAT_MODEL: str = "ilmu-glm-5.3-flash"
+
 
 # Single shared instance used throughout the app
 settings = Settings()
