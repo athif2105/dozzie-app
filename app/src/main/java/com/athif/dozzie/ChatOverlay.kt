@@ -1,6 +1,7 @@
 package com.athif.dozzie
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -166,6 +167,9 @@ internal fun DozzieChatOverlay(
     onClose: () -> Unit,
     onMicGranted: () -> Unit = {},
     onCircle: () -> Unit = {},
+    capturedBitmap: Bitmap? = null,
+    onCaptureClose: () -> Unit = {},
+    captureNotice: String? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
@@ -430,7 +434,7 @@ internal fun DozzieChatOverlay(
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     },
-                    onCircle  = { plusOpen = false; onCircle() },
+                    onCircle  = { plusOpen = false; keyboardController?.hide(); onCircle() },
                 )
                 Spacer(Modifier.height(10.dp))
 
@@ -493,6 +497,82 @@ internal fun DozzieChatOverlay(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             )
+        }
+
+        // ── Capture failure notice pill ──────────────────────────────────────
+        captureNotice?.let { notice ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 100.dp, start = 20.dp, end = 20.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    androidx.compose.material3.Text(
+                        text     = notice,
+                        color    = Color.White,
+                        fontSize = 14.sp,
+                        fontFamily = Nunito,
+                    )
+                }
+            }
+        }
+
+        // TODO: temporary capture preview — remove before shipping
+        capturedBitmap?.let { bmp ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                        onClick           = {},    // absorb taps so they don't reach chips below
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap             = bmp.asImageBitmap(),
+                    contentDescription = "Screen capture preview",
+                    contentScale       = ContentScale.Fit,
+                    modifier           = Modifier.fillMaxSize(),
+                )
+                // Close button
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(24.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onCaptureClose,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector        = Icons.Filled.Close,
+                        contentDescription = "Close preview",
+                        tint               = Color.White,
+                        modifier           = Modifier.size(22.dp),
+                    )
+                }
+                // TODO marker visible only in debug builds
+                androidx.compose.material3.Text(
+                    text     = "TODO: temporary preview",
+                    color    = Color.Yellow,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 24.dp, top = 28.dp),
+                )
+            }
         }
     }
 }

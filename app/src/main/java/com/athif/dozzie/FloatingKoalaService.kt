@@ -81,6 +81,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class FloatingKoalaService : Service() {
 
@@ -122,7 +126,21 @@ class FloatingKoalaService : Service() {
     private var chatVisible  by mutableStateOf(false)
     private var chatView: ComposeView? = null
     private var chatOwner: ComposeOwner? = null
+    private var chatLayoutParams: WindowManager.LayoutParams? = null
     private var touchSlopPx = 0
+
+    // ── Screen capture state ──────────────────────────────────────────────────
+    private val captureManager: CaptureManager by lazy {
+        CaptureManager(
+            context             = this,
+            onProjectionStopped = { onProjectionStopped() },
+            upgradeForeground   = { mask -> applyForegroundMask(mask) },
+            getMicGranted       = { isMicGranted() },
+        )
+    }
+    private var capturedBitmap  by mutableStateOf<android.graphics.Bitmap?>(null)
+    private var captureNotice   by mutableStateOf<String?>(null)
+    private val captureMutex = Mutex()
 
     // Rest: job that wakes the bubble when the rest timer expires
     private var restJob: Job? = null
@@ -213,6 +231,8 @@ class FloatingKoalaService : Service() {
         restJob?.cancel()
         serviceScope.cancel()
         removeChatView()
+        capturedBitmap = null
+        captureManager.destroy()
         owner.destroy()
         if (::floatingView.isInitialized) windowManager.removeView(floatingView)
         super.onDestroy()
@@ -492,19 +512,99 @@ class FloatingKoalaService : Service() {
         // MainActivity.onResume() hides the bubble by itself
     }
 
-    // Called the moment the user grants the mic from the chat (while the
-    // invisible permission shell is still the resumed activity — the app is
-    // foreground-eligible): re-publishes the FGS with the microphone type so
-    // voice keeps working over other apps
+    private fun isMicGranted() = ContextCompat.checkSelfPermission(
+        this, android.Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    /** Re-publish the FGS with the given type mask (noop below API 29). */
+    private fun applyForegroundMask(mask: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        runCatching { startForeground(NOTIFICATION_ID, buildNotification(), mask) }
+    }
+
     fun upgradeForegroundForMic() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        runCatching {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        applyForegroundMask(buildFgsMask(isMicGranted(), captureManager.isActive))
+    }
+
+    // ── Screen capture helpers ────────────────────────────────────────────────
+
+    private fun hideChatForCapture() {
+        val params = chatLayoutParams ?: return
+        val view   = chatView ?: return
+        if (Build.VERSION.SDK_INT >= 30) params.alpha = 0f else view.visibility = View.INVISIBLE
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { windowManager.updateViewLayout(view, params) }
+    }
+
+    private fun showChatAfterCapture() {
+        val params = chatLayoutParams ?: return
+        val view   = chatView ?: return
+        if (Build.VERSION.SDK_INT >= 30) params.alpha = 1f else view.visibility = View.VISIBLE
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        runCatching { windowManager.updateViewLayout(view, params) }
+    }
+
+    private suspend fun requestConsent(): Boolean = suspendCancellableCoroutine { cont ->
+        CaptureConsentActivity.requestConsent { resultCode, data ->
+            if (!cont.isActive) return@requestConsent
+            if (resultCode == android.app.Activity.RESULT_OK && data != null) {
+                val ok = captureManager.onConsentGranted(resultCode, data)
+                cont.resume(ok)
+            } else {
+                cont.resume(false)
+            }
+        }
+        startActivity(
+            Intent(this, CaptureConsentActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        cont.invokeOnCancellation { CaptureConsentActivity.requestConsent { _, _ -> } }
+    }
+
+    private fun onProjectionStopped() {
+        applyForegroundMask(buildFgsMask(isMicGranted(), projectionActive = false))
+    }
+
+    private fun showCaptureNotice(msg: String) {
+        captureNotice = msg
+        serviceScope.launch { delay(2500L); if (captureNotice == msg) captureNotice = null }
+    }
+
+    private suspend fun captureScreen() {
+        // Single-capture guard: a double-tap should not open two consent dialogs
+        // or queue a second capture behind the first.
+        if (!captureMutex.tryLock()) return
+        var windowsHidden = false
+        try {
+            // Hide the chat overlay before showing the consent dialog so the
+            // system dialog is not obscured by the overlay window.
+            hideChatForCapture()
+            windowsHidden = true
+
+            if (!captureManager.isActive) {
+                // 90-second timeout in case the dialog is abandoned without delivering
+                // a result (e.g., process restart of the dialog host).
+                val granted = withTimeoutOrNull(90_000L) { requestConsent() } ?: false
+                if (!granted) {
+                    showCaptureNotice(captureResultToNotice(CaptureResult.Denied)!!)
+                    return
+                }
+            }
+
+            val result = captureManager.grabFrame(
+                hideWindows = { /* already hidden */ },
+                showWindows = { windowsHidden = false; showChatAfterCapture() },
             )
+
+            captureResultToNotice(result)?.let { showCaptureNotice(it) }
+            if (result is CaptureResult.Success) {
+                capturedBitmap = result.bitmap
+            }
+        } finally {
+            // Restore chat and release the lock on every exit path, including
+            // CancellationException (e.g., service destroyed mid-capture).
+            if (windowsHidden) showChatAfterCapture()
+            captureMutex.unlock()
         }
     }
 
@@ -541,6 +641,7 @@ class FloatingKoalaService : Service() {
         // Overlays avoid the system bars by default on API 30+ — opt out so the
         // frost runs edge-to-edge, behind the status bar and down to the nav bar.
         if (Build.VERSION.SDK_INT >= 30) chatParams.fitInsetsTypes = 0
+        chatLayoutParams = chatParams
         val view = ComposeView(this).apply {
             owner.attachToView(this)
             setContent {
@@ -548,10 +649,14 @@ class FloatingKoalaService : Service() {
                     // Starts hidden so the entrance animations actually play
                     // after the window is attached, then the service flips it.
                     DozzieChatOverlay(
-                        petId        = petId,
-                        visible      = chatVisible,
-                        onClose      = { closeChat() },
-                        onMicGranted = { upgradeForegroundForMic() },
+                        petId          = petId,
+                        visible        = chatVisible,
+                        onClose        = { closeChat() },
+                        onMicGranted   = { upgradeForegroundForMic() },
+                        onCircle       = { serviceScope.launch { captureScreen() } },
+                        capturedBitmap = capturedBitmap,
+                        onCaptureClose = { capturedBitmap = null },
+                        captureNotice  = captureNotice,
                     )
                 }
             }
@@ -589,6 +694,7 @@ class FloatingKoalaService : Service() {
             }
         }
         chatView = null
+        chatLayoutParams = null
         chatOwner?.destroy()
         chatOwner = null
         chatVisible = false
