@@ -132,6 +132,48 @@ class AskRepositoryTest {
         assertEquals(Pair(1280, 960), computeScaledDimensions(1280, 960))
     }
 
+    // ── Cancellation — must NOT be swallowed ─────────────────────────────────
+
+    @Test fun `CancellationException from service is rethrown`() {
+        val fakeService = object : AskApiService {
+            override suspend fun ask(request: AskRequest): AskResponse =
+                throw kotlinx.coroutines.CancellationException("test cancel")
+        }
+        val repo = AskRepository(fakeService, encodeImage = { "stub" })
+        var caughtCancel = false
+        try {
+            kotlinx.coroutines.runBlocking { repo.askWithBase64("x") }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("CancellationException must propagate, not be mapped to Failure", caughtCancel)
+    }
+
+    @Test fun `OkHttp Canceled IOException becomes CancellationException`() {
+        val fakeService = object : AskApiService {
+            override suspend fun ask(request: AskRequest): AskResponse =
+                throw java.io.IOException("Canceled")
+        }
+        val repo = AskRepository(fakeService, encodeImage = { "stub" })
+        var caughtCancel = false
+        try {
+            kotlinx.coroutines.runBlocking { repo.askWithBase64("x") }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("IOException(Canceled) must become CancellationException", caughtCancel)
+    }
+
+    @Test fun `SocketTimeoutException maps to ServerWaking`() {
+        val fakeService = object : AskApiService {
+            override suspend fun ask(request: AskRequest): AskResponse =
+                throw java.net.SocketTimeoutException("connect timed out")
+        }
+        val repo = AskRepository(fakeService, encodeImage = { "stub" })
+        val outcome = kotlinx.coroutines.runBlocking { repo.askWithBase64("x") }
+        assertEquals(AskOutcome.Failure.ServerWaking, outcome)
+    }
+
     // ── mapHttpCode ───────────────────────────────────────────────────────────
 
     @Test fun `mapHttpCode covers all branches`() {

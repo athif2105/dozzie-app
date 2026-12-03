@@ -153,6 +153,7 @@ class FloatingKoalaService : Service() {
     private val captureMutex = Mutex()
     private val askRepository: AskRepository by lazy { AskRepository.create(this) }
     private var askJob: kotlinx.coroutines.Job? = null
+    private var askGen = 0   // incremented per ask; guards stale completions from cancelled jobs
 
     // Rest: job that wakes the bubble when the rest timer expires
     private var restJob: Job? = null
@@ -610,7 +611,8 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onCircleRedraw() {
-        askJob?.cancel(); askJob = null
+        val prevJob = askJob
+        askJob = null
         val cs = circleState
         val (shot, crop) = when (cs) {
             is CircleState.Cropped -> Pair(cs.shot, cs.crop)
@@ -619,7 +621,20 @@ class FloatingKoalaService : Service() {
             else                   -> return
         }
         circleState = CircleState.Selecting(shot)
-        if (crop !== shot) crop.recycle()
+        // Defer crop recycle if encodeImage might still be running
+        if (crop !== shot) {
+            if (prevJob != null && prevJob.isActive) {
+                prevJob.invokeOnCompletion {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { crop.recycle() }
+                }
+                prevJob.cancel()
+            } else {
+                prevJob?.cancel()
+                crop.recycle()
+            }
+        } else {
+            prevJob?.cancel()
+        }
     }
 
     // ── Ask flow ──────────────────────────────────────────────────────────────
@@ -630,20 +645,28 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onAskCancel() {
-        askJob?.cancel(); askJob = null
-        // Cancel goes back to Idle (close the overlay entirely).
+        // onCircleClose handles job cancellation and deferred bitmap recycle
         onCircleClose()
     }
 
     private fun onRetry() {
+        if (askJob?.isActive == true) return  // debounce: ignore double-taps
         val cs = circleState as? CircleState.Failed ?: return
         startAsk(cs.shot, cs.crop, cs.rect)
     }
 
     private fun startAsk(shot: android.graphics.Bitmap, crop: android.graphics.Bitmap, rect: PixelRect) {
+        val gen = ++askGen
         circleState = CircleState.Asking(shot, crop, rect)
         askJob = serviceScope.launch {
-            when (val outcome = askRepository.ask(crop)) {
+            val outcome = try {
+                askRepository.ask(crop)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                return@launch  // silent cancel — do NOT show error
+            }
+            // Guard: drop stale completions from a previous ask or after cancel
+            if (gen != askGen || circleState !is CircleState.Asking) return@launch
+            when (outcome) {
                 is AskOutcome.Success            -> circleState = CircleState.Result(shot, crop, rect, outcome.response)
                 is AskOutcome.Failure.SessionExpired -> {
                     onCircleClose()
@@ -651,23 +674,38 @@ class FloatingKoalaService : Service() {
                 }
                 is AskOutcome.Failure.RateLimited    -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.RateLimited)
                 is AskOutcome.Failure.NoNetwork      -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.NoNetwork)
+                is AskOutcome.Failure.ServerWaking   -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.ServerWaking)
                 is AskOutcome.Failure.UpstreamError  -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.UpstreamError)
             }
         }
     }
 
     private fun onCircleClose() {
-        askJob?.cancel()
+        val prevJob   = askJob
+        val prevState = circleState
         askJob = null
-        val cs = circleState
         circleState = CircleState.Idle
-        when (cs) {
-            is CircleState.Selecting -> cs.shot.recycle()
+
+        when (prevState) {
+            is CircleState.Selecting -> prevState.shot.recycle()
             is CircleState.Cropped,
             is CircleState.Asking,
             is CircleState.Result,
-            is CircleState.Failed    -> recyclePair(cs)
-            is CircleState.Idle      -> {}
+            is CircleState.Failed -> {
+                if (prevJob != null && prevJob.isActive) {
+                    // encodeImage(crop) may still be running in Dispatchers.Default;
+                    // recycling now would crash it. Wait for the job to finish first.
+                    prevJob.invokeOnCompletion {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            recyclePair(prevState)
+                        }
+                    }
+                    prevJob.cancel()
+                } else {
+                    recyclePair(prevState)
+                }
+            }
+            is CircleState.Idle -> {}
         }
     }
 

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
@@ -15,6 +16,7 @@ sealed class AskOutcome {
     data class Success(val response: AskResponse) : AskOutcome()
     sealed class Failure : AskOutcome() {
         object NoNetwork     : Failure()
+        object ServerWaking  : Failure()   // server cold-start timeout
         object RateLimited   : Failure()
         object UpstreamError : Failure()
         object SessionExpired: Failure()
@@ -24,6 +26,7 @@ sealed class AskOutcome {
 /** Failure variants that can be stored in [CircleState.Failed] (SessionExpired is handled inline). */
 sealed class AskFailureKind {
     object NoNetwork     : AskFailureKind()
+    object ServerWaking  : AskFailureKind()  // server cold-start (SocketTimeoutException)
     object RateLimited   : AskFailureKind()
     object UpstreamError : AskFailureKind()
 }
@@ -78,10 +81,15 @@ class AskRepository(
     internal suspend fun askWithBase64(base64: String): AskOutcome = try {
         val response = service.ask(AskRequest(question = null, imageBase64 = base64, history = null))
         AskOutcome.Success(response)
+    } catch (e: CancellationException) {
+        throw e   // never swallow — let the coroutine cancel normally
     } catch (e: HttpException) {
         mapHttpCode(e.code())
-    } catch (_: IOException) {
-        AskOutcome.Failure.NoNetwork
+    } catch (e: IOException) {
+        // OkHttp wraps coroutine cancellation as IOException("Canceled") — re-throw it.
+        if (e.message == "Canceled" || e.message == "canceled") throw CancellationException("HTTP call cancelled", e)
+        if (e is java.net.SocketTimeoutException) AskOutcome.Failure.ServerWaking
+        else AskOutcome.Failure.NoNetwork
     } catch (_: Exception) {
         AskOutcome.Failure.UpstreamError
     }

@@ -552,6 +552,7 @@ internal fun DozzieChatOverlay(
                 onClose  = onCircleClose,
             )
             is CircleState.Failed   -> AskErrorScreen(
+                shot      = cs.shot,
                 kind      = cs.kind,
                 onRetry   = onRetry,
                 onRedraw  = onCircleRedraw,

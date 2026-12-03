@@ -60,8 +60,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.selection.SelectionContainer
+import android.media.AudioManager
+import android.os.Bundle
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
@@ -1220,9 +1222,15 @@ internal fun ResultScreen(
             ttsReadyState.value = status == TextToSpeech.SUCCESS
         }.apply {
             setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?)  { isSpeakingState.value = false }
-                override fun onError(id: String?) { isSpeakingState.value = false }
+                override fun onStart(id: String?)  { isSpeakingState.value = true  }
+                override fun onDone(id: String?)   {
+                    if (id == "result_last") isSpeakingState.value = false
+                }
+                override fun onError(id: String?)  { isSpeakingState.value = false }
+                // API 23+: fires when tts.stop() is called manually
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    isSpeakingState.value = false
+                }
             })
         }
     } else null
@@ -1266,6 +1274,14 @@ internal fun ResultScreen(
         append(englishText)
         if (!response.meaning.isNullOrBlank()) append("\n\nWhat it means: ${response.meaning}")
     }
+    // TTS read text: headline + body + meaning (never the disclaimer)
+    val ttsText = remember(titleText, bodyText, response.meaning) {
+        buildString {
+            if (titleText != null) { append(titleText); append(". ") }
+            append(bodyText)
+            if (!response.meaning.isNullOrBlank()) { append(". What it means: "); append(response.meaning) }
+        }
+    }
 
     // ── Icon row state ────────────────────────────────────────────────────────
     var thumbsUpActive   by remember { mutableStateOf(false) }
@@ -1274,6 +1290,21 @@ internal fun ResultScreen(
     var showOriginal     by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val hasOriginal = !response.original.isNullOrBlank()
+
+    // Speaker ring animation (always ticking so it's smooth when isSpeaking becomes true)
+    val speakerRingTransition = rememberInfiniteTransition(label = "speakerRing")
+    val speakerRingScale by speakerRingTransition.animateFloat(
+        initialValue  = 1.0f,
+        targetValue   = 1.3f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "speakerRingScale",
+    )
+    val speakerRingAlpha by speakerRingTransition.animateFloat(
+        initialValue  = 0.4f,
+        targetValue   = 0.0f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "speakerRingAlpha",
+    )
 
     // ── Swipe-to-dismiss via NestedScrollConnection ───────────────────────────
     val sheetDragState   = remember { mutableStateOf(0f) }
@@ -1531,23 +1562,6 @@ internal fun ResultScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.weight(1f))
-                            // Share
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(android.content.Intent.createChooser(intent, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = IconStroke, modifier = Modifier.size(22.dp))
-                            }
                             // Copy
                             Box(
                                 modifier = Modifier
@@ -1594,24 +1608,65 @@ internal fun ResultScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(if (isSpeaking) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
                                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                                         if (!ttsReady) {
-                                            Toast.makeText(context, "Reading aloud isn't available on this phone", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "No text-to-speech engine on this phone.", Toast.LENGTH_SHORT).show()
                                         } else if (isSpeaking) {
-                                            tts?.stop(); isSpeakingState.value = false
+                                            tts!!.stop()
+                                            // isSpeakingState cleared by onStop callback
                                         } else {
-                                            tts?.language = java.util.Locale.ENGLISH
-                                            tts?.speak(englishText, TextToSpeech.QUEUE_FLUSH, null, "result_speak")
-                                            isSpeakingState.value = true
+                                            val langResult = tts!!.setLanguage(java.util.Locale.ENGLISH)
+                                            when {
+                                                langResult == TextToSpeech.LANG_MISSING_DATA -> {
+                                                    android.util.Log.w("DozzieTTS", "English TTS data missing: setLanguage=$langResult engine=${tts.defaultEngine}")
+                                                    Toast.makeText(context, "English voice not installed — install it in Language & Input settings.", Toast.LENGTH_LONG).show()
+                                                }
+                                                langResult == TextToSpeech.LANG_NOT_SUPPORTED -> {
+                                                    android.util.Log.w("DozzieTTS", "English TTS not supported: setLanguage=$langResult engine=${tts.defaultEngine}")
+                                                    Toast.makeText(context, "This text-to-speech engine doesn't support English.", Toast.LENGTH_LONG).show()
+                                                }
+                                                else -> {
+                                                    val bundle = Bundle().apply { putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC) }
+                                                    val maxLen = TextToSpeech.getMaxSpeechInputLength()
+                                                    if (ttsText.length <= maxLen) {
+                                                        tts.speak(ttsText, TextToSpeech.QUEUE_FLUSH, bundle, "result_last")
+                                                    } else {
+                                                        var remaining = ttsText
+                                                        var first = true
+                                                        while (remaining.isNotEmpty()) {
+                                                            val end = if (remaining.length <= maxLen) remaining.length
+                                                                      else remaining.lastIndexOf(' ', maxLen).takeIf { it > 0 } ?: maxLen
+                                                            val chunk = remaining.take(end)
+                                                            remaining = remaining.drop(end).trimStart()
+                                                            val id = if (remaining.isEmpty()) "result_last" else "result_chunk_${first}"
+                                                            tts.speak(chunk, if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, bundle, id)
+                                                            first = false
+                                                        }
+                                                    }
+                                                    // isSpeakingState set to true in onStart callback
+                                                }
+                                            }
                                         }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
+                                // Pulsing ring (persimmon, only visible while speaking)
+                                if (isSpeaking && animEnabled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .graphicsLayer {
+                                                scaleX = speakerRingScale
+                                                scaleY = speakerRingScale
+                                                alpha  = speakerRingAlpha
+                                            }
+                                            .background(IconStroke, CircleShape),
+                                    )
+                                }
                                 Icon(
                                     imageVector        = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                                     contentDescription = if (isSpeaking) "Stop" else "Read aloud",
-                                    tint               = if (isSpeaking) OrangeBorder else IconStroke,
+                                    tint               = if (isSpeaking) IconStroke else IconStroke,
                                     modifier           = Modifier.size(22.dp),
                                 )
                             }
@@ -1634,8 +1689,8 @@ private fun makePreviewBitmap(w: Int, h: Int, color: Int): Bitmap {
     return bmp
 }
 
-private fun fakeResponse(english: String, meaning: String? = null, headline: String? = null) = AskResponse(
-    original = null,
+private fun fakeResponse(english: String, meaning: String? = null, headline: String? = null, original: String? = null) = AskResponse(
+    original = original,
     english  = english,
     meaning  = meaning,
     headline = headline,
@@ -1694,6 +1749,38 @@ private fun PreviewResultHeadline411() {
     )
 }
 
+// ── 5-icon row previews (original != null → More button visible) ──────────────
+
+@Preview(name = "5-icons 360dp scale1.0", widthDp = 360, heightDp = 800, fontScale = 1.0f)
+@Composable
+private fun PreviewResult5Icons360() {
+    val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
+    ResultScreen(
+        shot     = shot,
+        response = fakeResponse(
+            english  = "How are you?",
+            meaning  = "A common greeting in Tamil.",
+            original = "நீங்கள் எப்படி இருக்கிறீர்கள்?",
+        ),
+        onClose  = {},
+    )
+}
+
+@Preview(name = "5-icons 411dp scale1.5", widthDp = 411, heightDp = 891, fontScale = 1.5f)
+@Composable
+private fun PreviewResult5Icons411Large() {
+    val shot = remember { makePreviewBitmap(411, 891, android.graphics.Color.DKGRAY) }
+    ResultScreen(
+        shot     = shot,
+        response = fakeResponse(
+            english  = "Have you eaten rice?",
+            meaning  = "A traditional Tamil greeting that expresses care and hospitality.",
+            original = "சாப்பிட்டீர்களா?",
+        ),
+        onClose  = {},
+    )
+}
+
 // Keep these for the error screen (they are still used by AskErrorScreen below).
 @Composable
 private fun SectionLabel(text: String) {
@@ -1720,21 +1807,70 @@ private fun SectionBody(text: String) {
 
 @Composable
 internal fun AskErrorScreen(
+    shot:    Bitmap,
     kind:    AskFailureKind,
     onRetry: () -> Unit,
     onRedraw: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val message = when (kind) {
-        AskFailureKind.RateLimited   -> "Dozzie needs a short rest — try again in a minute 🐾"
-        AskFailureKind.NoNetwork     -> "No network connection. Check your connection and retry."
-        AskFailureKind.UpstreamError -> "Dozzie couldn't read that. Try again or redraw."
+    val context   = LocalContext.current
+    val view      = LocalView.current
+    val density   = LocalDensity.current
+
+    val shortMessage = when (kind) {
+        AskFailureKind.RateLimited   -> "Dozzie needs a moment — try again soon."
+        AskFailureKind.NoNetwork     -> "No connection — check Wi-Fi or data."
+        AskFailureKind.ServerWaking  -> "Server is waking up — try again."
+        AskFailureKind.UpstreamError -> "Couldn't read that. Try again?"
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
-    ) {
-        // Minimize button top-right
+    var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
+    val shotBmp = remember(shot) { shot.asImageBitmap() }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+
+        // Background: screenshot + 50% dim (same canvas approach as ResultScreen to avoid shift)
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    val origin = IntArray(2)
+                    view.getLocationOnScreen(origin)
+                    val wm = context.getSystemService(WindowManager::class.java)
+                    val displayBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        wm.maximumWindowMetrics.bounds
+                    } else {
+                        val dm = android.util.DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        wm.defaultDisplay.getRealMetrics(dm)
+                        android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels)
+                    }
+                    dstRect = computeDstRect(
+                        viewWidth     = coords.size.width,
+                        viewHeight    = coords.size.height,
+                        bitmapWidth   = shot.width,
+                        bitmapHeight  = shot.height,
+                        windowOriginX = origin[0],
+                        windowOriginY = origin[1],
+                        displayWidth  = displayBounds.width(),
+                        displayHeight = displayBounds.height(),
+                    )
+                },
+        ) {
+            with(shotBmp) {
+                drawImage(
+                    this,
+                    dstOffset = IntOffset(dstRect.left.roundToInt(), dstRect.top.roundToInt()),
+                    dstSize   = IntSize(
+                        (dstRect.right  - dstRect.left).roundToInt(),
+                        (dstRect.bottom - dstRect.top).roundToInt(),
+                    ),
+                )
+            }
+            drawRect(color = Color.Black.copy(alpha = 0.50f), size = this.size)
+        }
+
+        // Minimize top-right
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1744,63 +1880,137 @@ internal fun AskErrorScreen(
             MinimizeButton(onClick = onClose)
         }
 
+        // Bottom pill + actions
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .align(Alignment.Center)
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 32.dp),
+                .padding(bottom = 28.dp, start = 12.dp, end = 12.dp),
         ) {
-            Text(
-                text       = message,
-                color      = Color.White,
-                fontSize   = 16.sp,
-                fontFamily = Nunito,
-            )
-            Spacer(Modifier.height(24.dp))
-            Row {
+            // Redraw + Close row (right-aligned, above pill)
+            Row(
+                modifier              = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment     = Alignment.CenterVertically,
+            ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(KoalaPeach)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication        = null,
-                            onClick           = onRetry,
-                        )
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                ) {
-                    Text("Retry", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
-                }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.White.copy(alpha = 0.18f))
+                        .height(40.dp)
+                        .shadow(6.dp, RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.20f))
+                        .background(Color.White, RoundedCornerShape(50))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication        = null,
                             onClick           = onRedraw,
                         )
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Redraw", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                    Text(
+                        text       = "Redraw",
+                        color      = SheetText,
+                        fontSize   = 14.sp,
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.White.copy(alpha = 0.18f))
+                        .height(40.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication        = null,
                             onClick           = onClose,
                         )
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Close", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                    Text(
+                        text       = "Close",
+                        color      = Color.White,
+                        fontSize   = 14.sp,
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // 60dp white pill: message left + persimmon retry circle right
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
+                    .background(Color.White, RoundedCornerShape(50)),
+            ) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalDensity provides androidx.compose.ui.unit.Density(
+                        density   = density.density,
+                        fontScale = density.fontScale.coerceAtMost(1.15f),
+                    )
+                ) {
+                    Text(
+                        text       = shortMessage,
+                        color      = SheetText,
+                        fontSize   = 17.sp,
+                        fontFamily = Nunito,
+                        maxLines   = 1,
+                        overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier   = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 22.dp, end = 68.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 8.dp)
+                        .size(48.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onRetry,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier         = Modifier.size(44.dp).background(IconStroke, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector        = Icons.Outlined.Refresh,
+                            contentDescription = "Retry",
+                            tint               = Color.White,
+                            modifier           = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+// ── Error screen previews ─────────────────────────────────────────────────────
+
+@Preview(name = "Error 360dp scale1.0", widthDp = 360, heightDp = 800, fontScale = 1.0f)
+@Composable
+private fun PreviewError360() {
+    val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
+    AskErrorScreen(shot = shot, kind = AskFailureKind.UpstreamError, onRetry = {}, onRedraw = {}, onClose = {})
+}
+
+@Preview(name = "Error 411dp scale1.5", widthDp = 411, heightDp = 891, fontScale = 1.5f)
+@Composable
+private fun PreviewError411Large() {
+    val shot = remember { makePreviewBitmap(411, 891, android.graphics.Color.DKGRAY) }
+    AskErrorScreen(shot = shot, kind = AskFailureKind.NoNetwork, onRetry = {}, onRedraw = {}, onClose = {})
+}
+
+@Preview(name = "Error 360dp scale1.5", widthDp = 360, heightDp = 800, fontScale = 1.5f)
+@Composable
+private fun PreviewError360Large() {
+    val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
+    AskErrorScreen(shot = shot, kind = AskFailureKind.ServerWaking, onRetry = {}, onRedraw = {}, onClose = {})
 }
