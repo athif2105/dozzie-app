@@ -37,7 +37,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
@@ -613,19 +627,38 @@ internal fun TranslateOverlay(
         readingStage = 2
     }
 
-    // Status text cross-fade: fade out 100ms, swap, fade in 100ms.
-    var displayedStatusText by remember { mutableStateOf(statusText) }
-    var textAlpha by remember { mutableStateOf(1f) }
-    val animTextAlpha by animateFloatAsState(textAlpha, tween(100), label = "textAlpha")
-    var isFirstStatusComposition by remember { mutableStateOf(true) }
-    LaunchedEffect(statusText) {
-        if (isFirstStatusComposition) { isFirstStatusComposition = false; return@LaunchedEffect }
-        if (!animEnabled) { displayedStatusText = statusText; return@LaunchedEffect }
-        textAlpha = 0f
-        delay(110)
-        displayedStatusText = statusText
-        textAlpha = 1f
-    }
+    // Shimmer sweep across status text: 0→1 over 1.6s, ease-in-out loop.
+    val shimmerTransition = rememberInfiniteTransition(label = "shimmer")
+    val shimmerProgress by shimmerTransition.animateFloat(
+        initialValue  = 0f,
+        targetValue   = 1f,
+        animationSpec = if (animEnabled)
+            infiniteRepeatable(tween(1600, easing = EaseInOut), RepeatMode.Restart)
+        else
+            infiniteRepeatable(tween(Int.MAX_VALUE), RepeatMode.Restart),
+        label = "shimmerProg",
+    )
+    // Pulsing ring on stop circle: scale 1.0→1.35, alpha 0.25→0.0, 1.8s loop.
+    val ringTransition = rememberInfiniteTransition(label = "ring")
+    val ringScale by ringTransition.animateFloat(
+        initialValue  = 1.0f,
+        targetValue   = 1.35f,
+        animationSpec = if (animEnabled)
+            infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart)
+        else
+            infiniteRepeatable(tween(Int.MAX_VALUE), RepeatMode.Restart),
+        label = "ringScale",
+    )
+    val ringAlpha by ringTransition.animateFloat(
+        initialValue  = 0.25f,
+        targetValue   = 0.0f,
+        animationSpec = if (animEnabled)
+            infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart)
+        else
+            infiniteRepeatable(tween(Int.MAX_VALUE), RepeatMode.Restart),
+        label = "ringAlpha",
+    )
+    val slideOffsetPx = with(density) { 10.dp.roundToPx() }
 
     // ── Pulse + reading scan loop (Phase 1 only) ─────────────────────────────
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
@@ -825,24 +858,59 @@ internal fun TranslateOverlay(
                     )
                     .background(Color.White, RoundedCornerShape(50)),
             ) {
-                // Status text — capped at 1.15× font scale, single line, ellipsized
-                androidx.compose.runtime.CompositionLocalProvider(
-                    LocalDensity provides androidx.compose.ui.unit.Density(
-                        density   = density.density,
-                        fontScale = density.fontScale.coerceAtMost(1.15f),
-                    )
+                // Status text: shimmer overlay + AnimatedContent slide transition, font scale ≤1.15×
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 22.dp, end = 60.dp)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            if (animEnabled) {
+                                val w     = size.width
+                                val bandW = w * 0.30f
+                                val cx    = (shimmerProgress * 1.3f - 0.15f) * w
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(Color.Transparent, ShimmerHighlight, Color.Transparent),
+                                        start  = androidx.compose.ui.geometry.Offset(cx - bandW / 2f, 0f),
+                                        end    = androidx.compose.ui.geometry.Offset(cx + bandW / 2f, 0f),
+                                    ),
+                                    blendMode = BlendMode.SrcAtop,
+                                )
+                            }
+                        },
                 ) {
-                    Text(
-                        text       = displayedStatusText,
-                        color      = SheetText.copy(alpha = animTextAlpha),
-                        fontSize   = 17.sp,
-                        fontFamily = Nunito,
-                        maxLines   = 1,
-                        overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier   = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 22.dp, end = 60.dp),
-                    )
+                    AnimatedContent(
+                        targetState  = statusText,
+                        transitionSpec = {
+                            if (animEnabled) {
+                                (slideInVertically(tween(260, easing = FastOutSlowInEasing)) { slideOffsetPx } +
+                                 fadeIn(tween(260, easing = FastOutSlowInEasing)))
+                                    .togetherWith(
+                                 slideOutVertically(tween(180)) { -slideOffsetPx } + fadeOut(tween(180)))
+                            } else {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            }
+                        },
+                        label = "statusText",
+                    ) { text ->
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalDensity provides androidx.compose.ui.unit.Density(
+                                density   = density.density,
+                                fontScale = density.fontScale.coerceAtMost(1.15f),
+                            )
+                        ) {
+                            Text(
+                                text       = text,
+                                color      = SheetText,
+                                fontSize   = 17.sp,
+                                fontFamily = Nunito,
+                                maxLines   = 1,
+                                overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
                 // Stop circle — 44dp visual inside 48dp touch target, 8dp from right
@@ -858,6 +926,19 @@ internal fun TranslateOverlay(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    // Pulsing ring behind the circle: persimmon, 25% opacity, scales 1.0→1.35, 1.8s
+                    if (animEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .graphicsLayer {
+                                    scaleX = ringScale
+                                    scaleY = ringScale
+                                    alpha  = ringAlpha
+                                }
+                                .background(Color(0xFFC2502C), CircleShape),
+                        )
+                    }
                     Box(
                         modifier         = Modifier
                             .size(44.dp)
@@ -912,6 +993,13 @@ private fun PreviewReadingPill_Reading() = PreviewPill("Reading the text...")
     widthDp     = 360,
     fontScale   = 1.0f,
 )
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Still reading 360dp 1.5×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.5f,
+)
 @Composable
 private fun PreviewReadingPill_StillReading() = PreviewPill("Still reading, long text...")
 
@@ -921,6 +1009,13 @@ private fun PreviewReadingPill_StillReading() = PreviewPill("Still reading, long
     backgroundColor = 0xFF000000,
     widthDp     = 360,
     fontScale   = 1.0f,
+)
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Waking server 360dp 1.5×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.5f,
 )
 @Composable
 private fun PreviewReadingPill_Waking() = PreviewPill("Waking up the server, one moment...")
@@ -982,13 +1077,15 @@ private fun PreviewPill(text: String) {
 
 // ── ResultScreen ─────────────────────────────────────────────────────────────
 //
-// New result UI: frozen screenshot bg (50% dim) + crop card at top + white sheet.
+// Layout: frozen screenshot + 50% dim, Minimize pill top-right, white sheet
+// (up to 70% screen height, swipe-to-dismiss), input pill below the sheet.
 
 private val SheetBg       = Color(0xFFFFFFFF)
 private val SheetText     = Color(0xFF1F1A17)
 private val SheetCaption  = Color(0xFF6F665E)
 private val GrabberColor  = Color(0xFFD6D1CB)
-private val IconStroke    = Color(0xFFE8590C)
+private val IconStroke      = Color(0xFFE8590C)
+private val ShimmerHighlight = Color(0xFF787370)  // SheetText + ~35% brightness for shimmer band
 
 // ── Pure text helpers ─────────────────────────────────────────────────────────
 

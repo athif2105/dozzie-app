@@ -168,6 +168,7 @@ class FloatingKoalaService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        android.util.Log.i("DozzieBuild", "overlay start build=624381c ts=${System.currentTimeMillis()}")
         createNotificationChannel()
         touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop
         val notification = buildNotification()
