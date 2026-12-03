@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -23,13 +24,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.draw.drawWithContent
-import com.athif.dozzie.ui.theme.DozzieTheme
-import com.athif.dozzie.ui.theme.Nunito
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -42,25 +40,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.animateContentSize
+import com.athif.dozzie.ui.theme.DozzieTheme
+import com.athif.dozzie.ui.theme.Nunito
 import kotlinx.coroutines.delay
 
 private val Persimmon   = Color(0xFFE8590C)
 private val PillText    = Color(0xFF1F1A17)
 private val PillShimmer = Color(0xFFFFFFFF).copy(alpha = 0.5f)
+
+/** Pure function: max pill width in dp for a given screen width, testable without Android. */
+internal fun pillMaxWidthDp(screenWidthDp: Int): Int = minOf(260, (screenWidthDp * 0.8f).toInt())
 
 /**
  * Small white pill shown next to the bubble when a session is minimized.
@@ -68,7 +75,7 @@ private val PillShimmer = Color(0xFFFFFFFF).copy(alpha = 0.5f)
  * Shows:
  *  - Asking(minimized=true) → shimmer "Reading the text..." → rolls at 8 s, 15 s
  *  - Result(minimized=true) → "Translation ready" with persimmon dot + one bounce
- *  - Failed(minimized=true) → "Couldn't read that, tap to retry"
+ *  - Failed(minimized=true) → failure-specific error text
  */
 @Composable
 internal fun BubbleStatusPill(
@@ -79,6 +86,7 @@ internal fun BubbleStatusPill(
     val context    = LocalContext.current
     val isPreview  = LocalInspectionMode.current
     val density    = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
     val animScale = if (isPreview) 1f else remember {
         android.provider.Settings.Global.getFloat(
@@ -87,6 +95,17 @@ internal fun BubbleStatusPill(
         )
     }
     val animEnabled = animScale > 0f
+
+    val maxPillWidth: Dp = pillMaxWidthDp(screenWidthDp).dp
+
+    // Track line count from inner text composables to animate corner radius
+    var lineCount by remember { mutableIntStateOf(1) }
+    val cornerDp by animateDpAsState(
+        targetValue   = if (lineCount > 1) 20.dp else 50.dp,
+        animationSpec = tween(200),
+        label         = "pillCorner",
+    )
+    val pillShape = RoundedCornerShape(cornerDp)
 
     // Entrance: scale 0→1
     var pillVisible by remember { mutableStateOf(!animEnabled) }
@@ -100,14 +119,16 @@ internal fun BubbleStatusPill(
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = pillScale; scaleY = pillScale }
-            .shadow(6.dp, RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.18f))
-            .background(Color.White, RoundedCornerShape(50))
+            .animateContentSize(animationSpec = tween(200, easing = FastOutSlowInEasing))
+            .widthIn(min = 96.dp, max = maxPillWidth)
+            .shadow(6.dp, pillShape, spotColor = Color.Black.copy(alpha = 0.18f))
+            .background(Color.White, pillShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication        = null,
                 onClick           = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
@@ -115,17 +136,22 @@ internal fun BubbleStatusPill(
         ) {
             when (val cs = circleState) {
                 is CircleState.Asking -> ReadingPillContent(
-                    startedAtMs  = cs.startedAtMs,
-                    animEnabled  = animEnabled,
+                    startedAtMs       = cs.startedAtMs,
+                    animEnabled       = animEnabled,
+                    onLineCountChange = { lineCount = it },
                 )
-                is CircleState.Result -> ReadyPillContent(animEnabled = animEnabled)
+                is CircleState.Result -> ReadyPillContent(
+                    animEnabled       = animEnabled,
+                    onLineCountChange = { lineCount = it },
+                )
                 is CircleState.Failed -> Text(
-                    text       = "Couldn't read that, tap to retry",
+                    text       = failedPillText(cs.kind),
                     color      = PillText,
                     fontSize   = 13.sp,
                     fontWeight = FontWeight.Medium,
                     fontFamily = Nunito,
-                    maxLines   = 1,
+                    maxLines   = 2,
+                    onTextLayout = { lineCount = it.lineCount },
                 )
                 else -> {} // should not happen while pill is shown
             }
@@ -133,8 +159,19 @@ internal fun BubbleStatusPill(
     }
 }
 
+private fun failedPillText(kind: AskFailureKind): String = when (kind) {
+    is AskFailureKind.NoNetwork     -> "No connection — tap to retry"
+    is AskFailureKind.ServerWaking  -> "Server waking up — tap to retry"
+    is AskFailureKind.RateLimited   -> "Need a moment — tap to retry"
+    is AskFailureKind.UpstreamError -> "Couldn't read that, tap to retry"
+}
+
 @Composable
-private fun ReadingPillContent(startedAtMs: Long, animEnabled: Boolean) {
+private fun ReadingPillContent(
+    startedAtMs: Long,
+    animEnabled: Boolean,
+    onLineCountChange: (Int) -> Unit,
+) {
     val initialStage = readingStage(SystemClock.elapsedRealtime() - startedAtMs)
     var stage by remember { mutableIntStateOf(initialStage) }
     LaunchedEffect(startedAtMs) {
@@ -193,20 +230,23 @@ private fun ReadingPillContent(startedAtMs: Long, animEnabled: Boolean) {
             label = "pillText",
         ) { text ->
             Text(
-                text       = text,
-                color      = PillText,
-                fontSize   = 13.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = Nunito,
-                maxLines   = 1,
+                text         = text,
+                color        = PillText,
+                fontSize     = 13.sp,
+                fontWeight   = FontWeight.Medium,
+                fontFamily   = Nunito,
+                maxLines     = 2,
+                onTextLayout = { onLineCountChange(it.lineCount) },
             )
         }
     }
 }
 
 @Composable
-private fun ReadyPillContent(animEnabled: Boolean) {
-    // One bounce animation for the "Translation ready" state
+private fun ReadyPillContent(
+    animEnabled: Boolean,
+    onLineCountChange: (Int) -> Unit,
+) {
     var bounced by remember { mutableStateOf(false) }
     val bounceScale by animateFloatAsState(
         targetValue   = if (bounced) 1f else 0.85f,
@@ -231,14 +271,15 @@ private fun ReadyPillContent(animEnabled: Boolean) {
                 .size(8.dp)
                 .background(Persimmon, CircleShape),
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
-            text       = "Translation ready",
-            color      = PillText,
-            fontSize   = 13.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = Nunito,
-            maxLines   = 1,
+            text         = "Translation ready",
+            color        = PillText,
+            fontSize     = 13.sp,
+            fontWeight   = FontWeight.Medium,
+            fontFamily   = Nunito,
+            maxLines     = 2,
+            onTextLayout = { onLineCountChange(it.lineCount) },
         )
     }
 }
@@ -261,31 +302,64 @@ private fun makeResultState() = CircleState.Result(
     minimized = true,
 )
 
-private fun makeFailedState() = CircleState.Failed(
+private fun makeFailedState(kind: AskFailureKind = AskFailureKind.NoNetwork) = CircleState.Failed(
     shot      = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888),
     crop      = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888),
     rect      = PixelRect(0, 0, 100, 100),
-    kind      = AskFailureKind.NoNetwork,
+    kind      = kind,
     minimized = true,
 )
 
-@Preview(name = "Reading 1.0", widthDp = 220, heightDp = 56, fontScale = 1.0f)
+// fontScale 1.0 —————————————————————————————————————————————————
+@Preview(name = "Reading 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
 @Composable private fun PreviewPillReading10() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(0), onClick = {}) }
 
-@Preview(name = "Reading 1.5", widthDp = 220, heightDp = 56, fontScale = 1.5f)
-@Composable private fun PreviewPillReading15() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(0), onClick = {}) }
-
-@Preview(name = "Still reading 1.0", widthDp = 220, heightDp = 56, fontScale = 1.0f)
+@Preview(name = "Still reading 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
 @Composable private fun PreviewPillStillReading10() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(9_000L), onClick = {}) }
 
-@Preview(name = "Ready 1.0", widthDp = 220, heightDp = 56, fontScale = 1.0f)
+@Preview(name = "Almost there 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillAlmostThere10() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(16_000L), onClick = {}) }
+
+@Preview(name = "Ready 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
 @Composable private fun PreviewPillReady10() = DozzieTheme { BubbleStatusPill(circleState = makeResultState(), onClick = {}) }
 
-@Preview(name = "Ready 1.5", widthDp = 220, heightDp = 56, fontScale = 1.5f)
+@Preview(name = "Failed NoNetwork 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillFailedNetwork10() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.NoNetwork), onClick = {}) }
+
+@Preview(name = "Failed ServerWaking 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillFailedWaking10() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.ServerWaking), onClick = {}) }
+
+@Preview(name = "Failed RateLimited 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillFailedRate10() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.RateLimited), onClick = {}) }
+
+@Preview(name = "Failed UpstreamError 1.0", widthDp = 300, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillFailedUpstream10() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.UpstreamError), onClick = {}) }
+
+// fontScale 1.5 —————————————————————————————————————————————————
+@Preview(name = "Reading 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillReading15() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(0), onClick = {}) }
+
+@Preview(name = "Still reading 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillStillReading15() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(9_000L), onClick = {}) }
+
+@Preview(name = "Almost there 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillAlmostThere15() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(16_000L), onClick = {}) }
+
+@Preview(name = "Ready 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
 @Composable private fun PreviewPillReady15() = DozzieTheme { BubbleStatusPill(circleState = makeResultState(), onClick = {}) }
 
-@Preview(name = "Failed 1.0", widthDp = 220, heightDp = 56, fontScale = 1.0f)
-@Composable private fun PreviewPillFailed10() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(), onClick = {}) }
+@Preview(name = "Failed NoNetwork 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillFailedNetwork15() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.NoNetwork), onClick = {}) }
 
-@Preview(name = "Failed 1.5", widthDp = 220, heightDp = 56, fontScale = 1.5f)
-@Composable private fun PreviewPillFailed15() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(), onClick = {}) }
+@Preview(name = "Failed ServerWaking 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillFailedWaking15() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.ServerWaking), onClick = {}) }
+
+@Preview(name = "Failed UpstreamError 1.5", widthDp = 300, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillFailedUpstream15() = DozzieTheme { BubbleStatusPill(circleState = makeFailedState(AskFailureKind.UpstreamError), onClick = {}) }
+
+// near-edge previews (narrow viewport to simulate left/right edges)
+@Preview(name = "Still reading narrow 1.0", widthDp = 200, heightDp = 60, fontScale = 1.0f)
+@Composable private fun PreviewPillNarrow10() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(9_000L), onClick = {}) }
+
+@Preview(name = "Still reading narrow 1.5", widthDp = 200, heightDp = 80, fontScale = 1.5f)
+@Composable private fun PreviewPillNarrow15() = DozzieTheme { BubbleStatusPill(circleState = makeAskingState(9_000L), onClick = {}) }

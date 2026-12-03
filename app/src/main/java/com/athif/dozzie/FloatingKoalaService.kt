@@ -508,9 +508,7 @@ class FloatingKoalaService : Service() {
                         val pView   = pillView
                         val pParams = pillLayoutParams
                         if (pView != null && pParams != null) {
-                            val dm = resources.displayMetrics
-                            positionPill(pParams, dm, pParams.width, pParams.height)
-                            try { windowManager.updateViewLayout(pView, pParams) } catch (_: Exception) {}
+                            repositionPill(pView.width, pView.height)
                         }
                     }
                 }
@@ -560,10 +558,8 @@ class FloatingKoalaService : Service() {
         menuOpen = false
         // Re-show and reposition pill after menu is gone
         val pView   = pillView
-        val pParams = pillLayoutParams
-        if (pView != null && pParams != null) {
-            positionPill(pParams, resources.displayMetrics, pParams.width, pParams.height)
-            try { windowManager.updateViewLayout(pView, pParams) } catch (_: Exception) {}
+        if (pView != null) {
+            repositionPill(pView.width, pView.height)
             pView.visibility = android.view.View.VISIBLE
         }
     }
@@ -782,10 +778,9 @@ class FloatingKoalaService : Service() {
     private fun addPillView() {
         if (pillView != null || !::windowManager.isInitialized) return
         val dm = resources.displayMetrics
-        val pillW = (220 * dm.density).toInt()
-        val pillH = (56 * dm.density).toInt()   // approx pill + shadow
         val params = WindowManager.LayoutParams(
-            pillW, pillH,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -793,8 +788,11 @@ class FloatingKoalaService : Service() {
             android.graphics.PixelFormat.TRANSLUCENT,
         )
         params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
-        // Position above/below the bubble
-        positionPill(params, dm, pillW, pillH)
+        // Initial position estimate using max pill width; layout listener corrects on first measure
+        val estMaxDp = minOf(260, (dm.widthPixels / dm.density * 0.8f).toInt())
+        val estW = (estMaxDp * dm.density).toInt()
+        val estH = (60 * dm.density).toInt()
+        positionPill(params, dm, estW, estH)
         pillLayoutParams = params
         val pOwner = ComposeOwner().apply { init() }
         pillOwner = pOwner
@@ -807,6 +805,15 @@ class FloatingKoalaService : Service() {
                         onClick     = { openChat() },
                     )
                 }
+            }
+        }
+        // Reposition whenever the pill's measured size changes (wrap-content + animateContentSize)
+        var lastW = 0; var lastH = 0
+        view.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val w = right - left; val h = bottom - top
+            if (w != lastW || h != lastH) {
+                lastW = w; lastH = h
+                repositionPill(w, h)
             }
         }
         pillView = view
@@ -842,10 +849,35 @@ class FloatingKoalaService : Service() {
         val bubbleY  = layoutParams.y
         val bubbleSz = (currentSizeDp * dm.density).toInt()
         val cx       = bubbleX + bubbleSz / 2
-        val px       = (cx - pillW / 2).coerceIn(0, dm.widthPixels - pillW)
+        // Anchor: edge nearest to bubble center is fixed; pill is centered on cx, clamped to screen.
+        // When bubble is near a screen edge, the pill is pushed inward (the near edge of the pill
+        // tracks the bubble center; if clamped, the far edge is the fixed reference).
+        val px       = (cx - pillW / 2).coerceIn(0, maxOf(0, dm.widthPixels - pillW))
         val aboveY   = bubbleY - pillH - gap
         params.x = px
         params.y = if (aboveY >= 0) aboveY else bubbleY + bubbleSz + gap
+    }
+
+    /** Called from addOnLayoutChangeListener when pill size changes; re-centers above bubble. */
+    private fun repositionPill(viewW: Int, viewH: Int) {
+        val p = pillLayoutParams ?: return
+        val v = pillView ?: return
+        if (!::windowManager.isInitialized) return
+        val dm = resources.displayMetrics
+        val newX: Int
+        val newY: Int
+        val gap      = (8 * dm.density).toInt()
+        val bubbleX  = layoutParams.x
+        val bubbleY  = layoutParams.y
+        val bubbleSz = (currentSizeDp * dm.density).toInt()
+        val cx       = bubbleX + bubbleSz / 2
+        newX = (cx - viewW / 2).coerceIn(0, maxOf(0, dm.widthPixels - viewW))
+        val aboveY = bubbleY - viewH - gap
+        newY = if (aboveY >= 0) aboveY else bubbleY + bubbleSz + gap
+        if (p.x != newX || p.y != newY) {
+            p.x = newX; p.y = newY
+            try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {}
+        }
     }
 
     private fun onRetry() {
