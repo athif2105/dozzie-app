@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -511,6 +512,7 @@ internal fun TranslateOverlay(
     shot:     Bitmap,
     rect:     PixelRect,
     response: AskResponse?,
+    petId:    String = "koala",
     onCancel: () -> Unit,
     onClose:  () -> Unit,
 ) {
@@ -532,19 +534,37 @@ internal fun TranslateOverlay(
     var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
     val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
 
-    // ── Status chip state ─────────────────────────────────────────────────────
-    var chipText by remember { mutableStateOf("Reading the text") }
+    // ── Status text state ─────────────────────────────────────────────────────
     val isAsking = response == null
+    // Stage 0 = 0–8 s, Stage 1 = 8–15 s, Stage 2 = 15 s+
+    var readingStage by remember { mutableStateOf(0) }
+    val chipText = when {
+        !isAsking -> {
+            val lang = response?.language
+            if (!lang.isNullOrBlank()) "$lang → English" else "Translated"
+        }
+        readingStage == 0 -> "Reading the text"
+        readingStage == 1 -> "Still reading, long text"
+        else              -> "Waking the server"
+    }
+    val hintText = when (readingStage) {
+        0    -> "Usually takes about 10 to 20 seconds"
+        1    -> "Hang on, longer text takes a bit more time"
+        else -> "The first request can take up to a minute"
+    }
+    // Cross-fade keys — change when either label changes.
+    val chipKey = chipText
+    val hintKey = hintText
+
     androidx.compose.runtime.LaunchedEffect(isAsking) {
         if (isAsking) {
-            chipText = "Reading the text"
+            readingStage = 0
             kotlinx.coroutines.delay(8_000L)
-            if (isAsking) chipText = "Still reading, long text…"
+            if (isAsking) readingStage = 1
             kotlinx.coroutines.delay(7_000L)
-            if (isAsking) chipText = "Dozzie is waking up the server…"
+            if (isAsking) readingStage = 2
         } else {
-            val lang = response?.language
-            chipText = if (!lang.isNullOrBlank()) "$lang → English" else "Translated"
+            readingStage = 0
         }
     }
 
@@ -571,6 +591,30 @@ internal fun TranslateOverlay(
             RepeatMode.Restart,
         ),
         label         = "readingScan",
+    )
+    // Indeterminate progress segment: 0→1 over 1400ms, ease-in-out.
+    val progressOffset by pulseTransition.animateFloat(
+        initialValue  = -0.35f,
+        targetValue   = 1.00f,
+        animationSpec = infiniteRepeatable(
+            tween(1400, easing = FastOutSlowInEasing),
+            RepeatMode.Restart,
+        ),
+        label         = "progress",
+    )
+    // Dot phase: 0→1 over 1200ms; each dot lights up at 1/3 and 2/3.
+    val dotPhase by pulseTransition.animateFloat(
+        initialValue  = 0f,
+        targetValue   = 1f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label         = "dots",
+    )
+    // Bob animation for the pet icon: 0→1→0 over 1200ms, ease-in-out.
+    val bobOffset by pulseTransition.animateFloat(
+        initialValue  = 0f,
+        targetValue   = 1f,
+        animationSpec = infiniteRepeatable(tween(600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label         = "bob",
     )
 
     // ── Scan-line reveal (Phase 2) ────────────────────────────────────────────
@@ -835,7 +879,8 @@ internal fun TranslateOverlay(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            Column(
+            // Result bar: only shown in Phase 2
+            if (!isAsking) Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -958,22 +1003,136 @@ internal fun TranslateOverlay(
                         )
                     }
                 }
-                // Phase 1: Cancel replaces the two buttons
-                if (isAsking) {
+                // intentional empty — Phase 1 bar is rendered separately below
+            }
+            // ── Phase 1: reading bar (completely separate layout) ─────────────
+            if (isAsking) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            BottomBarBg,
+                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Thin indeterminate progress line along top edge
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .height(3.dp)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    ) {
+                        if (animEnabled) {
+                            // Sliding 35%-wide orange segment
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .fillMaxWidth(0.35f)
+                                    .graphicsLayer {
+                                        translationX = progressOffset * size.width / 0.35f
+                                    }
+                                    .background(OrangeBorder),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(OrangeBorder),
+                            )
+                        }
+                    }
+
+                    // Content row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Pet icon bubble — bobs up and down 3dp
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .graphicsLayer {
+                                    translationY = if (animEnabled) (bobOffset * 2f - 1f) * with(density) { 3.dp.toPx() } else 0f
+                                }
+                                .background(OrangeBorder.copy(alpha = 0.18f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(modifier = Modifier.size(28.dp)) {
+                                when (petId) {
+                                    "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
+                                    "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
+                                    "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
+                                    else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        // Two text lines with cross-fade on stage change
+                        Column(modifier = Modifier.weight(1f)) {
+                            // Line 1: status text + animated dots
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text       = chipText,
+                                    color      = Color.White,
+                                    fontSize   = 14.sp,
+                                    fontFamily = Nunito,
+                                    maxLines   = 1,
+                                    overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                // Animated dots
+                                Row {
+                                    for (i in 0..2) {
+                                        val dotAlpha = if (!animEnabled) 1f else {
+                                            val threshold = i / 3f
+                                            if (dotPhase > threshold) 1f else 0.25f
+                                        }
+                                        Text(
+                                            text     = ".",
+                                            color    = Color.White.copy(alpha = dotAlpha),
+                                            fontSize = 14.sp,
+                                        )
+                                    }
+                                }
+                            }
+                            // Line 2: hint text
+                            Text(
+                                text       = hintText,
+                                color      = Color(0xFF9A9A9A),
+                                fontSize   = 12.sp,
+                                fontFamily = Nunito,
+                                maxLines   = 2,
+                                overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Cancel pill — low emphasis
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 14.dp, top = 10.dp)
+                            .border(
+                                width  = 0.5.dp,
+                                color  = Color.White.copy(alpha = 0.25f),
+                                shape  = RoundedCornerShape(20.dp),
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication        = null,
                                 onClick           = onCancel,
                             )
-                            .padding(vertical = 12.dp),
+                            .padding(horizontal = 28.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Cancel", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                        Text(
+                            text       = "Cancel",
+                            color      = Color.White.copy(alpha = 0.65f),
+                            fontSize   = 13.sp,
+                            fontFamily = Fredoka,
+                        )
                     }
                 }
             }

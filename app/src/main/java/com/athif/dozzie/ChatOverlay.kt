@@ -544,6 +544,7 @@ internal fun DozzieChatOverlay(
                 shot     = cs.shot,
                 rect     = cs.rect,
                 response = null,
+                petId    = petId,
                 onCancel = onAskCancel,
                 onClose  = onCircleClose,
             )
@@ -551,6 +552,7 @@ internal fun DozzieChatOverlay(
                 shot     = cs.shot,
                 rect     = cs.rect,
                 response = cs.response,
+                petId    = petId,
                 onCancel = onCircleClose,
                 onClose  = onCircleClose,
             )
