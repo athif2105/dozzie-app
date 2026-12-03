@@ -548,12 +548,12 @@ internal fun DozzieChatOverlay(
                 onCancel = onAskCancel,
                 onClose  = onCircleClose,
             )
-            is CircleState.Result   -> TranslateOverlay(
+            is CircleState.Result   -> ResultScreen(
                 shot     = cs.shot,
+                crop     = cs.crop,
                 rect     = cs.rect,
                 response = cs.response,
                 petId    = petId,
-                onCancel = onCircleClose,
                 onClose  = onCircleClose,
             )
             is CircleState.Failed   -> AskErrorScreen(

@@ -37,9 +37,26 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.rotate
@@ -50,6 +67,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1211,6 +1229,415 @@ internal fun TranslateOverlay(
             }
         }
     }
+}
+
+// ── ResultScreen ─────────────────────────────────────────────────────────────
+//
+// New result UI: frozen screenshot bg (50% dim) + crop card at top + white sheet.
+
+private val SheetBg       = Color(0xFFFFFFFF)
+private val SheetText     = Color(0xFF1F1A17)
+private val SheetCaption  = Color(0xFF6F665E)
+private val GrabberColor  = Color(0xFFD6D1CB)
+private val IconStroke    = Color(0xFFE8590C)
+
+@Composable
+internal fun ResultScreen(
+    shot:     Bitmap,
+    crop:     Bitmap,
+    rect:     PixelRect,
+    response: AskResponse,
+    petId:    String = "koala",
+    onClose:  () -> Unit,
+) {
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val view    = LocalView.current
+    val scope   = rememberCoroutineScope()
+
+    val animScale = remember {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    }
+    val animEnabled = animScale > 0f
+
+    // dstRect for background screenshot mapping
+    var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
+    val shotBmp = remember(shot) { shot.asImageBitmap() }
+    val cropBmp = remember(crop) { crop.asImageBitmap() }
+
+    // Compose the share text once
+    val englishText = response.english?.takeIf { it.isNotBlank() } ?: response.reply
+    val shareText = buildString {
+        append(englishText)
+        if (!response.meaning.isNullOrBlank()) {
+            append("\n\nWhat it means: ")
+            append(response.meaning)
+        }
+    }
+
+    // Parse title vs body: if ≥2 lines and first line < 100 chars, split
+    val lines       = englishText.lines().filter { it.isNotBlank() }
+    val hasTitle    = lines.size >= 2 && lines[0].length < 100
+    val titleText   = if (hasTitle) lines[0] else null
+    val bodyText    = if (hasTitle) lines.drop(1).joinToString("\n") else englishText
+
+    // Animation: 0→1 over 350ms
+    var animProgress by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (!animEnabled) return@LaunchedEffect
+        val start = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            val t = ((android.os.SystemClock.elapsedRealtime() - start) / 350f).coerceIn(0f, 1f)
+            // Ease-out quart: 1 - (1-t)^4
+            val eased = 1f - (1f - t) * (1f - t) * (1f - t) * (1f - t)
+            animProgress = eased
+            if (t >= 1f) break
+            delay(16L)
+        }
+    }
+
+    var copied by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication        = null,
+                onClick           = onClose,
+            ),
+    ) {
+        // ── Background: frozen screenshot + 50% dim ───────────────────────────
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    val origin = IntArray(2)
+                    view.getLocationOnScreen(origin)
+                    val wm = context.getSystemService(WindowManager::class.java)
+                    val displayBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        wm.maximumWindowMetrics.bounds
+                    } else {
+                        val dm = android.util.DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        wm.defaultDisplay.getRealMetrics(dm)
+                        android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels)
+                    }
+                    dstRect = computeDstRect(
+                        viewWidth     = it.size.width,
+                        viewHeight    = it.size.height,
+                        bitmapWidth   = shot.width,
+                        bitmapHeight  = shot.height,
+                        windowOriginX = origin[0],
+                        windowOriginY = origin[1],
+                        displayWidth  = displayBounds.width(),
+                        displayHeight = displayBounds.height(),
+                    )
+                },
+        ) {
+            if (dstRect.width > 0f) {
+                drawImage(shotBmp,
+                    dstOffset = IntOffset(dstRect.left.roundToInt(), dstRect.top.roundToInt()),
+                    dstSize   = IntSize(dstRect.width.roundToInt(), dstRect.height.roundToInt()),
+                )
+                drawRect(Color.Black.copy(alpha = 0.50f))
+            }
+        }
+
+        // ── Content layer (safe-area aware) ───────────────────────────────────
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                // Absorb taps on content so they don't propagate to dimmed bg close
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication        = null,
+                    onClick           = {},
+                ),
+        ) {
+            val screenWDp = maxWidth
+            val screenHDp = maxHeight
+
+            // ── Crop card ─────────────────────────────────────────────────────
+            val sideMarginDp  = 20.dp
+            val cardTopDp     = 24.dp
+            val cardWidthDp   = screenWDp - sideMarginDp * 2
+            val aspectRatio   = if (crop.width > 0 && crop.height > 0)
+                crop.height.toFloat() / crop.width.toFloat() else 1f
+            val maxCardHDp    = screenHDp * 0.30f
+            val cardHeightDp  = (cardWidthDp * aspectRatio).coerceAtMost(maxCardHDp).coerceAtLeast(60.dp)
+
+            // Animate: scale + fade in from origin rect
+            val scaleX = dstRect.width / shot.width
+            val scaleY = dstRect.height / shot.height
+            val originCx = if (dstRect.width > 0f) dstRect.left + (rect.left + rect.right) / 2f * scaleX else 0f
+            val originCy = if (dstRect.width > 0f) dstRect.top  + (rect.top + rect.bottom) / 2f * scaleY else 0f
+            val cardTargetCxDp = with(density) { screenWDp / 2 }
+            val cardTargetCyDp = with(density) { cardTopDp + cardHeightDp / 2 }
+
+            Box(
+                modifier = Modifier
+                    .padding(start = sideMarginDp, end = sideMarginDp, top = cardTopDp)
+                    .fillMaxWidth()
+                    .height(cardHeightDp)
+                    .graphicsLayer {
+                        val s = 0.88f + 0.12f * animProgress
+                        this.alpha        = animProgress
+                        this.scaleX       = s
+                        this.scaleY       = s
+                        this.translationY = (1f - animProgress) * (-30f)
+                    }
+                    .shadow(8.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(22.dp))
+                    // stop taps on card going to bg close
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap             = cropBmp,
+                    contentDescription = null,
+                    contentScale       = ContentScale.Crop,
+                    modifier           = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Pet face — 72dp, overlapping top-right of card
+            Box(
+                modifier = Modifier
+                    .padding(end = sideMarginDp - 12.dp)
+                    .size(72.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(y = cardTopDp - 8.dp)
+                    .graphicsLayer { alpha = animProgress },
+            ) {
+                when (petId) {
+                    "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
+                    "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
+                    "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
+                    else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
+                }
+            }
+
+            // ── Sheet ─────────────────────────────────────────────────────────
+            val cardBottomDp  = cardTopDp + cardHeightDp
+            val sheetTopDp    = cardBottomDp + 12.dp
+            val sheetBottomDp = screenHDp - 24.dp
+
+            Box(
+                modifier = Modifier
+                    .padding(start = 12.dp, end = 12.dp, bottom = 24.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .heightIn(min = 80.dp, max = (sheetBottomDp - sheetTopDp).coerceAtLeast(80.dp))
+                    .graphicsLayer {
+                        alpha        = animProgress
+                        translationY = (1f - animProgress) * 80f
+                    }
+                    .shadow(elevation = 28.dp, spotColor = Color.Black.copy(alpha = 0.30f), shape = RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(SheetBg)
+                    // stop taps on sheet going to bg close
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Grabber
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 9.dp)
+                            .size(width = 36.dp, height = 4.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .background(GrabberColor, RoundedCornerShape(2.dp)),
+                    )
+
+                    // Scrollable text area
+                    val scrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(scrollState)
+                            .padding(start = 22.dp, end = 22.dp, top = 17.dp, bottom = 8.dp),
+                    ) {
+                        SelectionContainer {
+                            Column {
+                                // Title (if split)
+                                if (titleText != null) {
+                                    Text(
+                                        text       = titleText,
+                                        color      = SheetText,
+                                        fontSize   = 18.sp,
+                                        lineHeight  = 28.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = Nunito,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                                // Body
+                                Text(
+                                    text       = bodyText,
+                                    color      = SheetText,
+                                    fontSize   = 16.sp,
+                                    lineHeight  = 26.sp,
+                                    fontFamily = Nunito,
+                                )
+                                // Meaning
+                                if (!response.meaning.isNullOrBlank()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                                append("What it means: ")
+                                            }
+                                            append(response.meaning)
+                                        },
+                                        color      = SheetText,
+                                        fontSize   = 15.sp,
+                                        lineHeight  = 26.sp,
+                                        fontFamily = Nunito,
+                                    )
+                                }
+                                // Caption
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    text       = "Dozzie is AI and can make mistakes.",
+                                    color      = SheetCaption,
+                                    fontSize   = 13.sp,
+                                    fontFamily = Nunito,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+                    }
+
+                    // Icon row — pinned at bottom of sheet
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 22.dp, end = 22.dp, bottom = 14.dp, top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment     = Alignment.CenterVertically,
+                    ) {
+                        // Copy
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(if (copied) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) {
+                                    clipboard.setText(AnnotatedString(shareText))
+                                    copied = true
+                                    scope.launch { delay(2000L); copied = false }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector        = Icons.Outlined.ContentCopy,
+                                contentDescription = if (copied) "Copied" else "Copy",
+                                tint               = IconStroke,
+                                modifier           = Modifier.size(22.dp),
+                            )
+                        }
+                        // Share
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) {
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    context.startActivity(android.content.Intent.createChooser(intent, null))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector        = Icons.Outlined.Share,
+                                contentDescription = "Share",
+                                tint               = IconStroke,
+                                modifier           = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Compose Previews ─────────────────────────────────────────────────────────
+
+private fun makePreviewBitmap(w: Int, h: Int, color: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    bmp.eraseColor(color)
+    return bmp
+}
+
+private fun fakeResponse(english: String, meaning: String? = null) = AskResponse(
+    original = null,
+    english  = english,
+    meaning  = meaning,
+    reply    = english,
+    language = "Tamil",
+)
+
+@Preview(name = "Result 360dp scale1.0 short", widthDp = 360, heightDp = 800, fontScale = 1.0f)
+@Composable
+private fun PreviewResultShort360() {
+    val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
+    val crop = remember { makePreviewBitmap(300, 120, android.graphics.Color.LTGRAY) }
+    ResultScreen(
+        shot     = shot,
+        crop     = crop,
+        rect     = PixelRect(30, 200, 330, 320),
+        response = fakeResponse("Hello from Tamil Nadu.", "A common greeting."),
+        onClose  = {},
+    )
+}
+
+@Preview(name = "Result 411dp scale1.5 long", widthDp = 411, heightDp = 891, fontScale = 1.5f)
+@Composable
+private fun PreviewResultLong411() {
+    val shot = remember { makePreviewBitmap(411, 891, android.graphics.Color.DKGRAY) }
+    val crop = remember { makePreviewBitmap(360, 200, android.graphics.Color.LTGRAY) }
+    ResultScreen(
+        shot     = shot,
+        crop     = crop,
+        rect     = PixelRect(25, 150, 385, 350),
+        response = fakeResponse(
+            english = "This is the first headline line that acts as a title.\nAnd this is a much longer body paragraph that goes on for several lines to test scrolling behaviour on a small screen with large font scale applied. It keeps going to make sure the sheet scrolls correctly and the icon row stays pinned at the bottom of the sheet.",
+            meaning = "This phrase is commonly used in Tamil Nadu to express a formal welcome or acknowledge someone's presence in a gathering.",
+        ),
+        onClose  = {},
+    )
+}
+
+@Preview(name = "Result 360dp scale1.5 short", widthDp = 360, heightDp = 800, fontScale = 1.5f)
+@Composable
+private fun PreviewResultShort360Large() {
+    val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
+    val crop = remember { makePreviewBitmap(300, 300, android.graphics.Color.LTGRAY) }
+    ResultScreen(
+        shot     = shot,
+        crop     = crop,
+        rect     = PixelRect(30, 200, 330, 500),
+        response = fakeResponse("Short text.", null),
+        onClose  = {},
+    )
 }
 
 // Keep these for the error screen (they are still used by AskErrorScreen below).
