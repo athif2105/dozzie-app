@@ -60,8 +60,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.selection.SelectionContainer
-import android.media.AudioManager
-import android.os.Bundle
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.ui.draw.drawBehind
@@ -114,8 +114,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Canvas
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.filled.ThumbDown
@@ -1130,6 +1128,7 @@ private val SheetText     = Color(0xFF1F1A17)
 private val SheetCaption  = Color(0xFF6F665E)
 private val GrabberColor  = Color(0xFFD6D1CB)
 private val IconStroke      = Color(0xFFE8590C)
+private val Gray9A          = Color(0xFF9A9189)
 private val ShimmerHighlight = Color(0xFF787370)  // SheetText + ~35% brightness for shimmer band
 
 // ── Pure reading-stage helper (unit-testable, clock-free) ────────────────────
@@ -1251,6 +1250,7 @@ internal fun ResultScreen(
     response:   AskResponse,
     onClose:    () -> Unit,
     onMinimize: () -> Unit = {},
+    speaker:    DozzieSpeaker? = null,
 ) {
     val density   = LocalDensity.current
     val context   = LocalContext.current
@@ -1267,29 +1267,27 @@ internal fun ResultScreen(
     }
     val animEnabled = animScale > 0f
 
-    // ── TTS ───────────────────────────────────────────────────────────────────
-    val ttsReadyState   = remember { mutableStateOf(false) }
-    val isSpeakingState = remember { mutableStateOf(false) }
-    val tts: TextToSpeech? = if (!isPreview) remember {
-        TextToSpeech(context) { status ->
-            ttsReadyState.value = status == TextToSpeech.SUCCESS
-        }.apply {
-            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?)  { isSpeakingState.value = true  }
-                override fun onDone(id: String?)   {
-                    if (id == "result_last") isSpeakingState.value = false
-                }
-                override fun onError(id: String?)  { isSpeakingState.value = false }
-                // API 23+: fires when tts.stop() is called manually
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    isSpeakingState.value = false
-                }
-            })
+    // ── TTS speaker state ─────────────────────────────────────────────────────
+    var speakerUiState by remember { mutableStateOf<SpeakerUiState>(SpeakerUiState.Idle) }
+    val isSpeaking = speakerUiState != SpeakerUiState.Idle
+    DisposableEffect(speaker) {
+        speaker?.callback = object : DozzieSpeakerCallback {
+            override fun onPreparing()    { speakerUiState = SpeakerUiState.Preparing }
+            override fun onStart()        { speakerUiState = SpeakerUiState.Speaking(null) }
+            override fun onRange(segIndex: Int, wordStart: Int, wordEnd: Int) {
+                speakerUiState = SpeakerUiState.Speaking(HighlightState(segIndex, wordStart, wordEnd))
+            }
+            override fun onDone()         { speakerUiState = SpeakerUiState.Idle }
+            override fun onError(msg: String) {
+                speakerUiState = SpeakerUiState.Idle
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
         }
-    } else null
-    var ttsReady   by ttsReadyState
-    var isSpeaking by isSpeakingState
-    DisposableEffect(Unit) { onDispose { tts?.stop(); tts?.shutdown() } }
+        onDispose {
+            speaker?.stop()
+            speaker?.callback = null
+        }
+    }
 
     // ── Dismiss guard ─────────────────────────────────────────────────────────
     // All tap-outside / swipe / MinimizeButton paths in Result = Minimize.
@@ -1302,7 +1300,8 @@ internal fun ResultScreen(
     )
     fun dismiss() {
         if (closing) return
-        tts?.stop(); isSpeakingState.value = false
+        speaker?.stop()
+        speakerUiState = SpeakerUiState.Idle
         closing = true
     }
 
@@ -1328,15 +1327,6 @@ internal fun ResultScreen(
         append(englishText)
         if (!response.meaning.isNullOrBlank()) append("\n\nWhat it means: ${response.meaning}")
     }
-    // TTS read text: headline + body + meaning (never the disclaimer)
-    val ttsText = remember(titleText, bodyText, response.meaning) {
-        buildString {
-            if (titleText != null) { append(titleText); append(". ") }
-            append(bodyText)
-            if (!response.meaning.isNullOrBlank()) { append(". What it means: "); append(response.meaning) }
-        }
-    }
-
     // ── Icon row state ────────────────────────────────────────────────────────
     var thumbsUpActive   by remember { mutableStateOf(false) }
     var thumbsDownActive by remember { mutableStateOf(false) }
@@ -1344,6 +1334,19 @@ internal fun ResultScreen(
     var showOriginal     by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val hasOriginal = !response.original.isNullOrBlank()
+
+    // Stop speech when switching original/translation
+    androidx.compose.runtime.LaunchedEffect(showOriginal) {
+        if (isSpeaking) { speaker?.stop(); speakerUiState = SpeakerUiState.Idle }
+    }
+
+    // ── TTS segment list (matches exact displayed text) ───────────────────────
+    val strippedMeaning = remember(response.meaning) {
+        response.meaning?.let { stripQuotes(it) }?.takeIf { it.isNotBlank() }
+    }
+    val ttsSegments = remember(titleText, bodyText, strippedMeaning, showOriginal, response.original) {
+        buildTtsSegments(titleText, bodyText, strippedMeaning, showOriginal, response.original)
+    }
 
     // Speaker ring animation (always ticking so it's smooth when isSpeaking becomes true)
     val speakerRingTransition = rememberInfiniteTransition(label = "speakerRing")
@@ -1499,6 +1502,13 @@ internal fun ResultScreen(
                         }
 
                         // Scrollable text
+                        // BringIntoViewRequesters — one per TTS segment for auto-scroll
+                        val bivrs = remember(ttsSegments.size) { List(ttsSegments.size) { BringIntoViewRequester() } }
+                        val activeHs = (speakerUiState as? SpeakerUiState.Speaking)?.hs
+                        LaunchedEffect(activeHs?.segIndex) {
+                            val idx = activeHs?.segIndex ?: return@LaunchedEffect
+                            bivrs.getOrNull(idx)?.bringIntoView()
+                        }
                         Column(
                             modifier = Modifier
                                 .weight(1f, fill = false)
@@ -1508,42 +1518,50 @@ internal fun ResultScreen(
                             SelectionContainer {
                                 Column {
                                     if (showOriginal && hasOriginal) {
+                                        // Seg 0 = original text
                                         Text(
-                                            text       = response.original!!,
+                                            text       = buildHighlightedSegment(response.original!!, 0, activeHs),
                                             color      = SheetText,
                                             fontSize   = 16.sp,
                                             lineHeight  = 26.sp,
+                                            modifier   = Modifier.bringIntoViewRequester(bivrs[0]),
                                         )
                                     } else {
+                                        var segOffset = 0
                                         if (titleText != null) {
+                                            // Seg 0 = title
                                             Text(
-                                                text       = titleText,
+                                                text       = buildHighlightedSegment(titleText, segOffset, activeHs),
                                                 color      = SheetText,
                                                 fontSize   = 18.sp,
                                                 lineHeight  = 28.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontFamily = Nunito,
+                                                modifier   = Modifier.bringIntoViewRequester(bivrs.getOrElse(segOffset) { BringIntoViewRequester() }),
                                             )
+                                            segOffset++
                                             Spacer(Modifier.height(6.dp))
                                         }
+                                        // Seg segOffset = body
                                         Text(
-                                            text       = bodyText,
+                                            text       = buildHighlightedSegment(bodyText, segOffset, activeHs),
                                             color      = SheetText,
                                             fontSize   = 16.sp,
                                             lineHeight  = 26.sp,
                                             fontFamily = Nunito,
+                                            modifier   = Modifier.bringIntoViewRequester(bivrs.getOrElse(segOffset) { BringIntoViewRequester() }),
                                         )
-                                        if (!response.meaning.isNullOrBlank()) {
+                                        segOffset++
+                                        if (!strippedMeaning.isNullOrBlank()) {
                                             Spacer(Modifier.height(12.dp))
+                                            val meaningFull = "What it means: $strippedMeaning"
                                             Text(
-                                                text = buildAnnotatedString {
-                                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("What it means: ") }
-                                                    append(stripQuotes(response.meaning!!))
-                                                },
+                                                text       = buildHighlightedMeaning(meaningFull, segOffset, activeHs),
                                                 color      = SheetText,
                                                 fontSize   = 15.sp,
                                                 lineHeight  = 26.sp,
                                                 fontFamily = Nunito,
+                                                modifier   = Modifier.bringIntoViewRequester(bivrs.getOrElse(segOffset) { BringIntoViewRequester() }),
                                             )
                                         }
                                     }
@@ -1663,48 +1681,24 @@ internal fun ResultScreen(
                                     .size(44.dp)
                                     .clip(CircleShape)
                                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        if (!ttsReady) {
+                                        if (isSpeaking) {
+                                            speaker?.stop()
+                                        } else if (speaker == null) {
                                             Toast.makeText(context, "No text-to-speech engine on this phone.", Toast.LENGTH_SHORT).show()
-                                        } else if (isSpeaking) {
-                                            tts!!.stop()
-                                            // isSpeakingState cleared by onStop callback
                                         } else {
-                                            val langResult = tts!!.setLanguage(java.util.Locale.ENGLISH)
-                                            when {
-                                                langResult == TextToSpeech.LANG_MISSING_DATA -> {
-                                                    android.util.Log.w("DozzieTTS", "English TTS data missing: setLanguage=$langResult engine=${tts.defaultEngine}")
-                                                    Toast.makeText(context, "English voice not installed — install it in Language & Input settings.", Toast.LENGTH_LONG).show()
-                                                }
-                                                langResult == TextToSpeech.LANG_NOT_SUPPORTED -> {
-                                                    android.util.Log.w("DozzieTTS", "English TTS not supported: setLanguage=$langResult engine=${tts.defaultEngine}")
-                                                    Toast.makeText(context, "This text-to-speech engine doesn't support English.", Toast.LENGTH_LONG).show()
-                                                }
-                                                else -> {
-                                                    val bundle = Bundle().apply { putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC) }
-                                                    val maxLen = TextToSpeech.getMaxSpeechInputLength()
-                                                    if (ttsText.length <= maxLen) {
-                                                        tts.speak(ttsText, TextToSpeech.QUEUE_FLUSH, bundle, "result_last")
-                                                    } else {
-                                                        var remaining = ttsText
-                                                        var first = true
-                                                        while (remaining.isNotEmpty()) {
-                                                            val end = if (remaining.length <= maxLen) remaining.length
-                                                                      else remaining.lastIndexOf(' ', maxLen).takeIf { it > 0 } ?: maxLen
-                                                            val chunk = remaining.take(end)
-                                                            remaining = remaining.drop(end).trimStart()
-                                                            val id = if (remaining.isEmpty()) "result_last" else "result_chunk_${first}"
-                                                            tts.speak(chunk, if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, bundle, id)
-                                                            first = false
-                                                        }
-                                                    }
-                                                    // isSpeakingState set to true in onStart callback
-                                                }
-                                            }
+                                            val shownText = if (showOriginal && hasOriginal) response.original!! else englishText
+                                            val locale = localeForShown(showOriginal && hasOriginal, shownText, response.language)
+                                            speaker.speak(
+                                                gen      = System.identityHashCode(response),
+                                                segments = ttsSegments,
+                                                locale   = locale,
+                                                tapMs    = System.currentTimeMillis(),
+                                            )
                                         }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                // Pulsing ring (persimmon, only visible while speaking)
+                                // Pulsing ring (persimmon, only visible while active)
                                 if (isSpeaking && animEnabled) {
                                     Box(
                                         modifier = Modifier
@@ -1720,7 +1714,7 @@ internal fun ResultScreen(
                                 Icon(
                                     imageVector        = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                                     contentDescription = if (isSpeaking) "Stop" else "Read aloud",
-                                    tint               = if (isSpeaking) IconStroke else IconStroke,
+                                    tint               = IconStroke,
                                     modifier           = Modifier.size(22.dp),
                                 )
                             }
@@ -1733,6 +1727,63 @@ internal fun ResultScreen(
     }
     // Back key: overlay window lacks FLAG_NOT_FOCUSABLE so key events arrive, but
     // BackHandler needs an OnBackPressedDispatcherOwner which Service does not provide.
+}
+
+// ── TTS speaker UI state ──────────────────────────────────────────────────────
+
+sealed class SpeakerUiState {
+    object Idle      : SpeakerUiState()
+    object Preparing : SpeakerUiState()
+    data class Speaking(val hs: HighlightState?) : SpeakerUiState()
+}
+
+// ── TTS highlight helpers ─────────────────────────────────────────────────────
+
+/**
+ * Build an AnnotatedString with highlight colors for a plain-text segment.
+ * [hs] null = no highlight (normal color throughout).
+ */
+internal fun buildHighlightedSegment(text: String, segIdx: Int, hs: HighlightState?): AnnotatedString {
+    if (hs == null) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        when {
+            segIdx < hs.segIndex -> addStyle(SpanStyle(color = SheetText), 0, text.length)
+            segIdx > hs.segIndex -> addStyle(SpanStyle(color = Gray9A),    0, text.length)
+            else -> {
+                val ws = hs.wordStart.coerceIn(0, text.length)
+                val we = hs.wordEnd.coerceIn(ws, text.length)
+                if (ws > 0) addStyle(SpanStyle(color = SheetText), 0, ws)
+                addStyle(SpanStyle(color = IconStroke, fontWeight = FontWeight.SemiBold), ws, we)
+                if (we < text.length) addStyle(SpanStyle(color = Gray9A), we, text.length)
+            }
+        }
+    }
+}
+
+/**
+ * Build an AnnotatedString for the meaning segment ("What it means: …").
+ * Preserves bold on the label; overlays highlight colors.
+ * [fullText] = "What it means: stripped meaning"
+ */
+internal fun buildHighlightedMeaning(fullText: String, segIdx: Int, hs: HighlightState?): AnnotatedString {
+    val labelLen = "What it means: ".length.coerceAtMost(fullText.length)
+    return buildAnnotatedString {
+        append(fullText)
+        addStyle(SpanStyle(fontWeight = FontWeight.Bold), 0, labelLen)
+        if (hs == null) return@buildAnnotatedString
+        when {
+            segIdx < hs.segIndex -> addStyle(SpanStyle(color = SheetText), 0, fullText.length)
+            segIdx > hs.segIndex -> addStyle(SpanStyle(color = Gray9A),    0, fullText.length)
+            else -> {
+                val ws = hs.wordStart.coerceIn(0, fullText.length)
+                val we = hs.wordEnd.coerceIn(ws, fullText.length)
+                if (ws > 0) addStyle(SpanStyle(color = SheetText), 0, ws)
+                addStyle(SpanStyle(color = IconStroke, fontWeight = FontWeight.SemiBold), ws, we)
+                if (we < fullText.length) addStyle(SpanStyle(color = Gray9A), we, fullText.length)
+            }
+        }
+    }
 }
 
 // ── Compose Previews ─────────────────────────────────────────────────────────

@@ -175,6 +175,9 @@ class FloatingKoalaService : Service() {
     // ── Screen-off / focus listener ───────────────────────────────────────────
     private var screenOffReceiver: android.content.BroadcastReceiver? = null
 
+    // ── Speaker (pre-warmed TTS) ──────────────────────────────────────────────
+    private val speaker: DozzieSpeaker by lazy { DozzieSpeaker(this) }
+
     // Rest: job that wakes the bubble when the rest timer expires
     private var restJob: Job? = null
 
@@ -290,6 +293,7 @@ class FloatingKoalaService : Service() {
         captureManager.destroy()
         owner.destroy()
         if (::floatingView.isInitialized) windowManager.removeView(floatingView)
+        speaker.shutdown()
         super.onDestroy()
     }
 
@@ -866,6 +870,13 @@ class FloatingKoalaService : Service() {
             when (outcome) {
                 is AskOutcome.Success -> {
                     circleState = CircleState.Result(shot, crop, rect, outcome.response, minimized = wasMinimized)
+                    // Pre-warm TTS with the detected locale so it's ready before the user taps
+                    val resp = outcome.response
+                    val originalText = resp.original ?: ""
+                    speaker.prepareLocale(localeForShown(false, "", null)) // English warm-up
+                    if (!originalText.isBlank()) {
+                        speaker.prepareLocale(localeForShown(true, originalText, resp.language))
+                    }
                     if (wasMinimized) {
                         // Update the pill text — pill window already up; Compose re-reads circleState
                     }
@@ -887,6 +898,7 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onCircleClose() {
+        speaker.stop()
         val prevJob   = askJob
         val prevState = circleState
         askJob = null
@@ -1049,6 +1061,7 @@ class FloatingKoalaService : Service() {
                         onMinimize     = { onMinimize() },
                         onRetry        = { onRetry() },
                         captureNotice  = captureNotice,
+                        speaker        = speaker,
                     )
                 }
             }
