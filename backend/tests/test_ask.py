@@ -113,13 +113,25 @@ def test_json_fallback_on_non_json_reply(client):
 
 
 def test_valid_json_reply_is_parsed(client):
-    payload = {"original": "안녕", "english": "hello", "meaning": "greeting", "language": "Korean", "reply": "Hi!"}
+    payload = {"original": "안녕", "headline": "Greeting", "english": "hello", "meaning": "greeting", "language": "Korean", "reply": "Hi!"}
     with _patch_ilmu(json.dumps(payload)):
         resp = client.post("/ask", json={"question": "translate"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["original"] == "안녕"
+    assert body["headline"] == "Greeting"
     assert body["language"] == "Korean"
+
+
+def test_missing_headline_defaults_to_empty_string(client):
+    # Model reply without headline — must not break the app
+    payload = {"original": "안녕", "english": "hello", "meaning": "greeting", "language": "Korean", "reply": "Hi!"}
+    with _patch_ilmu(json.dumps(payload)):
+        resp = client.post("/ask", json={"question": "translate"})
+    assert resp.status_code == 200
+    body = resp.json()
+    # headline absent or empty string — either is fine for backward compat
+    assert body.get("headline", "") == ""
 
 
 def test_english_field_never_contains_reading_it_as_written(client):
@@ -136,22 +148,25 @@ def test_english_field_never_contains_reading_it_as_written(client):
 # ── 4b. Robust JSON parsing ───────────────────────────────────────────────────
 
 def test_fenced_json_parses(client):
-    payload = {"original": "வணக்கம்", "english": "hello", "meaning": "greeting", "reply": "Hi!"}
+    payload = {"original": "வணக்கம்", "headline": "Welcome", "english": "hello", "meaning": "greeting", "language": "Tamil", "reply": "Hi!"}
     fenced = f"```json\n{json.dumps(payload)}\n```"
     with _patch_ilmu(fenced):
         resp = client.post("/ask", json={"question": "translate"})
     assert resp.status_code == 200
-    assert resp.json()["original"] == "வணக்கம்"
+    body = resp.json()
+    assert body["original"] == "வணக்கம்"
+    assert body["headline"] == "Welcome"
 
 
 def test_truncated_json_salvages_fields(client):
-    # Simulate a truncated JSON — "reply" key never closed; "language" present
-    truncated = '{"original": "நன்றி", "english": "thank you", "meaning": "gratitude", "language": "Tamil", "reply": "Sure'
+    # Simulate a truncated JSON — "reply" key never closed; headline and language present
+    truncated = '{"original": "நன்றி", "headline": "Gratitude", "english": "thank you", "meaning": "gratitude", "language": "Tamil", "reply": "Sure'
     with _patch_ilmu(truncated):
         resp = client.post("/ask", json={"question": "translate"})
     body = resp.json()
     assert resp.status_code == 200
     assert body.get("original") == "நன்றி"
+    assert body.get("headline") == "Gratitude"
     assert body.get("english") == "thank you"
     assert body.get("language") == "Tamil"
     assert "reply" not in body or "{" not in body.get("reply", "")

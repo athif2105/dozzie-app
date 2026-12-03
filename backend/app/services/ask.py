@@ -102,7 +102,7 @@ def _process_image(image_base64: str) -> str:
 
 
 _FRIENDLY_FALLBACK = "Dozzie read the text but ran out of space. Try circling a smaller part."
-_KNOWN_FIELDS = ("original", "english", "meaning", "reply", "language")
+_KNOWN_FIELDS = ("original", "headline", "english", "meaning", "reply", "language")
 
 
 def _parse_reply(raw: str, *, is_image: bool) -> dict:
@@ -152,6 +152,7 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
         if m:
             salvaged[field] = m.group(1)
     if salvaged:
+        salvaged.setdefault("headline", "")
         return salvaged
 
     # 4. Nothing useful — guard against raw JSON leaking into the card
@@ -178,15 +179,20 @@ def _system_prompt() -> str:
         "Ignore like counts, icons and UI elements. "
         "Rules for each JSON field:\n"
         "  original: the verbatim transcription.\n"
-        "  english: ONLY the English translation of the original — no commentary, no transliteration, "
-        "no notes about uncertainty, no mention of the script or language name.\n"
+        "  headline: a short clear English headline of max 12 words for what was circled. "
+        "If the circled content has its own headline or title, translate that. "
+        "Otherwise write a short title that summarises it. "
+        "Empty string if there is nothing sensible. Do not wrap in quotation marks.\n"
+        "  english: the English translation of the BODY text only — do NOT repeat the headline. "
+        "No commentary, no transliteration, no notes about uncertainty, no mention of the script or language name. "
+        "Do not wrap in quotation marks.\n"
         "  meaning: at most 3 short sentences covering slang, tone and context. "
-        "Put any uncertainty or notes here, not in 'english'.\n"
+        "Put any uncertainty or notes here, not in english. Do not wrap in quotation marks.\n"
         "  language: the name of the language (e.g. Tamil, Malay, Indonesian, Bengali, English). "
         "Be precise between Malay and Indonesian: Rp/rupiah/UMR/Passpor → Indonesian; RM/pasport → Malay. "
-        "If mixed or unsure, say so (e.g. 'Mixed Malay/English').\n"
+        "If mixed or unsure, say so (e.g. Mixed Malay/English).\n"
         "  reply: a short friendly response to show the user.\n"
-        'Return JSON: {"original": "...", "english": "...", "meaning": "...", "language": "...", "reply": "..."}'
+        'Return JSON: {"original": "...", "headline": "...", "english": "...", "meaning": "...", "language": "...", "reply": "..."}'
     )
 
 
