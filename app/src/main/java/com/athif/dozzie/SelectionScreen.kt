@@ -33,9 +33,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.CircleShape
@@ -115,6 +117,13 @@ internal fun SelectionScreen(
     var strokeTick    by remember(shot) { mutableIntStateOf(0) }
     var strokeLocked  by remember(shot) { mutableStateOf(false) }
     var tinyHint      by remember { mutableStateOf(false) }
+    var hintVisible   by remember { mutableStateOf(true) }
+
+    val hintAlpha by animateFloatAsState(
+        targetValue   = if (hintVisible) 1f else 0f,
+        animationSpec = tween(150),
+        label         = "hintAlpha",
+    )
 
     // Build ImageBitmap once per shot to avoid per-frame allocations
     val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
@@ -178,6 +187,7 @@ internal fun SelectionScreen(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (strokeLocked) return@awaitEachGesture
                         down.consume()
+                        hintVisible = false
 
                         val gestureStartMs = android.os.SystemClock.elapsedRealtime()
                         android.util.Log.d("DozzieCircle", "[down] thread=${Thread.currentThread().name} t=0ms")
@@ -252,6 +262,7 @@ internal fun SelectionScreen(
                             }
                         } else {
                             tinyHint = true
+                            hintVisible = true
                             path.reset(); points.clear(); strokeTick++
                             scope.launch { delay(2500L); tinyHint = false }
                         }
@@ -290,32 +301,14 @@ internal fun SelectionScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            // Hint at top
-            if (!strokeLocked) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 20.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text       = "Circle what you want me to read 🐾",
-                        color      = Color.White,
-                        fontSize   = 15.sp,
-                        fontFamily = Nunito,
-                    )
-                }
-            }
-
-            // Cancel button — top-end, 48dp+ touch target
+            // X button — top-end, 48dp+ touch target, solid white circle
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 12.dp, end = 12.dp)
                     .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .shadow(4.dp, CircleShape)
+                    .background(Color.White, CircleShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication        = null,
@@ -326,9 +319,34 @@ internal fun SelectionScreen(
                 Icon(
                     imageVector        = Icons.Filled.Close,
                     contentDescription = "Cancel",
-                    tint               = Color.White,
+                    tint               = Color(0xFF111111),
                     modifier           = Modifier.size(22.dp),
                 )
+            }
+
+            // Hint pill — solid white, below X button, fades out when drawing starts
+            if (!strokeLocked && hintAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 68.dp)
+                        .graphicsLayer { alpha = hintAlpha }
+                        .shadow(6.dp, RoundedCornerShape(50.dp))
+                        .background(Color.White, RoundedCornerShape(50.dp))
+                        .border(1.dp, OrangeBorder, RoundedCornerShape(50.dp))
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text       = "Circle what you want me to read",
+                        color      = Color(0xFF111111),
+                        fontSize   = 15.sp,
+                        fontFamily = Nunito,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        textAlign  = TextAlign.Center,
+                        maxLines   = 2,
+                        overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             // Tiny-scribble hint at bottom
@@ -495,7 +513,8 @@ internal fun CroppedPreviewScreen(
 
 private val OrangeBorder = Color(0xFFE8714A)
 private val OrangeScan   = Color(0xFFFFB08F)
-private val PanelBg      = Color(0xFF0D0D0D)
+private val PanelBg      = Color(0xFFFFFFFF)
+private val PanelText    = Color(0xFF111111)
 private val BottomBarBg  = Color(0xFF1C1C1C)
 
 /**
@@ -573,21 +592,21 @@ internal fun TranslateOverlay(
     val pulseScale by pulseTransition.animateFloat(
         initialValue  = 1.00f,
         targetValue   = 1.012f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label         = "pulseScale",
     )
     val pulseAlpha by pulseTransition.animateFloat(
         initialValue  = 0.85f,
         targetValue   = 1.00f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
         label         = "pulseAlpha",
     )
-    // 0→1 looping scan inside the region while reading; 1600ms ease-in-out per sweep.
+    // 0→1 looping scan inside the region while reading; 3000ms ease-in-out per sweep.
     val readingScanProgress by pulseTransition.animateFloat(
         initialValue  = 0f,
         targetValue   = 1f,
         animationSpec = infiniteRepeatable(
-            tween(1600, easing = androidx.compose.animation.core.EaseInOut),
+            tween(3000, easing = androidx.compose.animation.core.EaseInOut),
             RepeatMode.Restart,
         ),
         label         = "readingScan",
@@ -646,7 +665,7 @@ internal fun TranslateOverlay(
     androidx.compose.runtime.LaunchedEffect(response) {
         if (response != null && animEnabled) {
             val start = android.os.SystemClock.elapsedRealtime()
-            val duration = 1500L
+            val duration = 2200L
             while (true) {
                 val elapsed = android.os.SystemClock.elapsedRealtime() - start
                 revealProgress = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
@@ -795,7 +814,7 @@ internal fun TranslateOverlay(
                     val panelH = panelBottom - panelTop
                     val clipH  = panelH * revealProgress
 
-                    // Opaque panel — clipped top to bottom by revealProgress
+                    // Opaque white panel — clipped top to bottom by revealProgress
                     clipRect(
                         left   = panelLeft,
                         top    = panelTop,
@@ -807,6 +826,14 @@ internal fun TranslateOverlay(
                             topLeft      = Offset(panelLeft, panelTop),
                             size         = Size(panelRight - panelLeft, panelH),
                             cornerRadius = CornerRadius(cornerPx),
+                        )
+                        // Orange border on the white panel
+                        drawRoundRect(
+                            color        = OrangeBorder,
+                            topLeft      = Offset(panelLeft, panelTop),
+                            size         = Size(panelRight - panelLeft, panelH),
+                            cornerRadius = CornerRadius(cornerPx),
+                            style        = Stroke(width = borderWidthPx),
                         )
                     }
 
@@ -829,6 +856,14 @@ internal fun TranslateOverlay(
                 val panelHeightDp = with(density) { (panelBottom - panelTop).toDp() }
                 val textPadDp     = 12.dp
 
+                // Pick font size based on text length: 18sp for short, down to 13sp for long.
+                val panelFontSp = when {
+                    englishText.length <= 80  -> 18f
+                    englishText.length <= 160 -> 16f
+                    englishText.length <= 300 -> 14f
+                    else                      -> 13f
+                }
+
                 @Composable
                 fun PanelText(text: String, alpha: Float) {
                     val scrollState = rememberScrollState()
@@ -842,10 +877,10 @@ internal fun TranslateOverlay(
                     ) {
                         Text(
                             text       = text,
-                            color      = Color.White.copy(
+                            color      = PanelText.copy(
                                 alpha  = (revealProgress.coerceIn(0f, 1f)) * alpha,
                             ),
-                            fontSize   = 14.sp,
+                            fontSize   = panelFontSp.sp,
                             fontFamily = Nunito,
                             textAlign  = TextAlign.Center,
                             modifier   = Modifier.graphicsLayer {
@@ -1051,23 +1086,19 @@ internal fun TranslateOverlay(
                             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Pet icon bubble — bobs up and down 3dp
+                        // Pet icon — bobs up and down 3dp, no background
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(44.dp)
                                 .graphicsLayer {
                                     translationY = if (animEnabled) (bobOffset * 2f - 1f) * with(density) { 3.dp.toPx() } else 0f
-                                }
-                                .background(OrangeBorder.copy(alpha = 0.18f), CircleShape),
-                            contentAlignment = Alignment.Center,
+                                },
                         ) {
-                            Box(modifier = Modifier.size(28.dp)) {
-                                when (petId) {
-                                    "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
-                                    "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
-                                    "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
-                                    else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
-                                }
+                            when (petId) {
+                                "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
+                                "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
+                                "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
+                                else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
                             }
                         }
                         Spacer(Modifier.width(12.dp))
