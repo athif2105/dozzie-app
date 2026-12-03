@@ -541,22 +541,21 @@ private val GlassDark     = Color(0xFF111111)
 private val GlassSecondary = Color(0xFF555555)
 
 /**
- * Shared overlay used for both [CircleState.Asking] and [CircleState.Result].
+ * Asking-state overlay: frozen screenshot + dimmed background + pulsing orange
+ * border + reading scan line + white pill at the bottom.
  *
- * @param shot     Full-screen frozen bitmap.
- * @param rect     Bitmap-pixel rect of the circled region.
- * @param response Non-null in Phase 2 (Result); null in Phase 1 (Asking).
- * @param onCancel Called when the user taps Cancel (Phase 1 only) or Back.
- * @param onClose  Called when the user taps Close (Phase 2) or Back.
+ * @param shot           Full-screen frozen bitmap.
+ * @param rect           Bitmap-pixel rect of the circled region.
+ * @param isServerWaking Pass true when a cold-start warm-up is in progress.
+ * @param onCancel       Called when the user taps the stop circle or Back.
  */
 @Composable
 internal fun TranslateOverlay(
-    shot:     Bitmap,
-    rect:     PixelRect,
-    response: AskResponse?,
-    petId:    String = "koala",
-    onCancel: () -> Unit,
-    onClose:  () -> Unit,
+    shot:           Bitmap,
+    rect:           PixelRect,
+    petId:          String  = "koala",
+    isServerWaking: Boolean = false,
+    onCancel:       () -> Unit,
 ) {
     val density  = LocalDensity.current
     val context  = LocalContext.current
@@ -576,59 +575,35 @@ internal fun TranslateOverlay(
     var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
     val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
 
-    // ── Blurred strip for glass bar background ────────────────────────────────
-    // Crop bottom 30% of shot → downscale 1/8 → upscale (cheap box-blur proxy).
-    // Runs once per shot after dstRect is known; fallback to null → solid white.
-    var barBlurBitmap by remember(shot) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    androidx.compose.runtime.LaunchedEffect(shot, dstRect) {
-        if (dstRect.width <= 0f || barBlurBitmap != null) return@LaunchedEffect
-        barBlurBitmap = withContext(Dispatchers.Default) {
-            try {
-                val cropTop = (shot.height * 0.70f).toInt().coerceAtMost(shot.height - 2)
-                val cropH   = (shot.height - cropTop).coerceAtLeast(1)
-                val strip   = android.graphics.Bitmap.createBitmap(shot, 0, cropTop, shot.width, cropH)
-                val sw = strip.width; val sh = strip.height
-                val small   = android.graphics.Bitmap.createScaledBitmap(strip, (sw / 8).coerceAtLeast(1), (sh / 8).coerceAtLeast(1), true)
-                strip.recycle()
-                val blurred = android.graphics.Bitmap.createScaledBitmap(small, sw, sh, true)
-                small.recycle()
-                blurred.asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
-
-    // ── Status text state ─────────────────────────────────────────────────────
-    val isAsking = response == null
-    // Stage 0 = 0–8 s, Stage 1 = 8–15 s, Stage 2 = 15 s+
+    // ── Status text stages ────────────────────────────────────────────────────
     var readingStage by remember { mutableStateOf(0) }
-    val chipText = when {
-        !isAsking -> {
-            val lang = response?.language
-            if (!lang.isNullOrBlank()) "$lang → English" else "Translated"
-        }
-        readingStage == 0 -> "Reading the text"
-        readingStage == 1 -> "Still reading, long text"
-        else              -> "Waking the server"
+    val statusText = when {
+        isServerWaking    -> "Waking up the server, one moment..."
+        readingStage == 0 -> "Reading the text..."
+        readingStage == 1 -> "Still reading, long text..."
+        else              -> "Almost there..."
     }
-    val hintText = when (readingStage) {
-        0    -> "Usually takes about 10 to 20 seconds"
-        1    -> "Hang on, longer text takes a bit more time"
-        else -> "The first request can take up to a minute"
-    }
-    // Cross-fade keys — change when either label changes.
-    val chipKey = chipText
-    val hintKey = hintText
 
-    androidx.compose.runtime.LaunchedEffect(isAsking) {
-        if (isAsking) {
-            readingStage = 0
-            kotlinx.coroutines.delay(8_000L)
-            if (isAsking) readingStage = 1
-            kotlinx.coroutines.delay(7_000L)
-            if (isAsking) readingStage = 2
-        } else {
-            readingStage = 0
-        }
+    LaunchedEffect(Unit) {
+        readingStage = 0
+        delay(8_000L)
+        readingStage = 1
+        delay(7_000L)
+        readingStage = 2
+    }
+
+    // Status text cross-fade: fade out 100ms, swap, fade in 100ms.
+    var displayedStatusText by remember { mutableStateOf(statusText) }
+    var textAlpha by remember { mutableStateOf(1f) }
+    val animTextAlpha by animateFloatAsState(textAlpha, tween(100), label = "textAlpha")
+    var isFirstStatusComposition by remember { mutableStateOf(true) }
+    LaunchedEffect(statusText) {
+        if (isFirstStatusComposition) { isFirstStatusComposition = false; return@LaunchedEffect }
+        if (!animEnabled) { displayedStatusText = statusText; return@LaunchedEffect }
+        textAlpha = 0f
+        delay(110)
+        displayedStatusText = statusText
+        textAlpha = 1f
     }
 
     // ── Pulse + reading scan loop (Phase 1 only) ─────────────────────────────
@@ -655,80 +630,19 @@ internal fun TranslateOverlay(
         ),
         label         = "readingScan",
     )
-    // Indeterminate progress segment: 0→1 over 1400ms, ease-in-out.
-    val progressOffset by pulseTransition.animateFloat(
-        initialValue  = -0.35f,
-        targetValue   = 1.00f,
-        animationSpec = infiniteRepeatable(
-            tween(1400, easing = FastOutSlowInEasing),
-            RepeatMode.Restart,
-        ),
-        label         = "progress",
+    // ── Pill entrance: fades in + slides up 12dp over 250ms ──────────────────
+    var pillVisible by remember { mutableStateOf(!animEnabled) }
+    val pillAlpha by animateFloatAsState(
+        targetValue   = if (pillVisible) 1f else 0f,
+        animationSpec = tween(250),
+        label         = "pillAlpha",
     )
-    // Dot phase: 0→1 over 1200ms; each dot lights up at 1/3 and 2/3.
-    val dotPhase by pulseTransition.animateFloat(
-        initialValue  = 0f,
-        targetValue   = 1f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label         = "dots",
+    val pillOffsetDp by animateFloatAsState(
+        targetValue   = if (pillVisible) 0f else 12f,
+        animationSpec = tween(250),
+        label         = "pillOffset",
     )
-    // Bob animation for the pet icon: 0→1→0 over 1200ms, ease-in-out.
-    val bobOffset by pulseTransition.animateFloat(
-        initialValue  = 0f,
-        targetValue   = 1f,
-        animationSpec = infiniteRepeatable(tween(600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label         = "bob",
-    )
-
-    // ── Scan-line reveal (Phase 2) ────────────────────────────────────────────
-    var revealProgress by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
-    var buttonsAlpha   by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
-    var copied         by remember { mutableStateOf(false) }
-
-    // English / Original switch
-    var showOriginal by remember { mutableStateOf(false) }
-    val hasOriginal = !response?.original.isNullOrBlank()
-
-    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
-    val englishText  = response?.let { r -> r.english?.takeIf { it.isNotBlank() } ?: r.reply } ?: ""
-    val originalText = response?.original?.takeIf { it.isNotBlank() } ?: ""
-    val displayText  = if (showOriginal && hasOriginal) originalText else englishText
-
-    // Cross-fade alpha for the two text layers (200ms).
-    val englishAlpha  by androidx.compose.animation.core.animateFloatAsState(
-        targetValue   = if (!showOriginal) 1f else 0f,
-        animationSpec = tween(200),
-        label         = "engAlpha",
-    )
-    val originalAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue   = if (showOriginal) 1f else 0f,
-        animationSpec = tween(200),
-        label         = "origAlpha",
-    )
-
-    androidx.compose.runtime.LaunchedEffect(response) {
-        if (response != null && animEnabled) {
-            val start = android.os.SystemClock.elapsedRealtime()
-            val duration = 2200L
-            while (true) {
-                val elapsed = android.os.SystemClock.elapsedRealtime() - start
-                revealProgress = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
-                if (revealProgress >= 1f) break
-                kotlinx.coroutines.delay(16L)
-            }
-            revealProgress = 1f
-            // Fade in buttons after sweep
-            val btnStart = android.os.SystemClock.elapsedRealtime()
-            val btnDuration = 300L
-            while (true) {
-                val elapsed = android.os.SystemClock.elapsedRealtime() - btnStart
-                buttonsAlpha = (elapsed.toFloat() / btnDuration).coerceIn(0f, 1f)
-                if (buttonsAlpha >= 1f) break
-                kotlinx.coroutines.delay(16L)
-            }
-            buttonsAlpha = 1f
-        }
-    }
+    LaunchedEffect(Unit) { pillVisible = true }
 
     Box(
         modifier = Modifier
@@ -769,8 +683,8 @@ internal fun TranslateOverlay(
                     dstOffset = IntOffset(dstRect.left.roundToInt(), dstRect.top.roundToInt()),
                     dstSize   = IntSize(dstRect.width.roundToInt(), dstRect.height.roundToInt()),
                 )
-                // 35% dim over the whole screenshot
-                drawRect(Color.Black.copy(alpha = 0.35f))
+                // 50% dim over the whole screenshot
+                drawRect(Color.Black.copy(alpha = 0.50f))
             }
         }
 
@@ -799,8 +713,8 @@ internal fun TranslateOverlay(
             val panelRight  = viewRight  + panelPadPx
             val panelBottom = viewBottom + panelPadPx
 
-            val borderColor = if (isAsking) OrangeBorder.copy(alpha = pulseAlpha) else OrangeBorder
-            val borderScale = if (isAsking && animEnabled) pulseScale else 1f
+            val borderColor = OrangeBorder.copy(alpha = pulseAlpha)
+            val borderScale = if (animEnabled) pulseScale else 1f
 
             val trailDpPx = with(density) { 24.dp.toPx() }
 
@@ -823,7 +737,7 @@ internal fun TranslateOverlay(
                     style        = Stroke(width = borderWidthPx),
                 )
 
-                if (isAsking && animEnabled) {
+                if (animEnabled) {
                     // Looping reading scan: faint trail + bright scan line, clipped to region.
                     val regionH = panelBottom - panelTop
                     val scanY   = panelTop + regionH * readingScanProgress
@@ -854,382 +768,187 @@ internal fun TranslateOverlay(
                     }
                 }
 
-                if (response != null) {
-                    val panelH = panelBottom - panelTop
-                    val clipH  = panelH * revealProgress
-
-                    // Opaque white panel — clipped top to bottom by revealProgress
-                    clipRect(
-                        left   = panelLeft,
-                        top    = panelTop,
-                        right  = panelRight,
-                        bottom = panelTop + clipH,
-                    ) {
-                        drawRoundRect(
-                            color        = PanelBg,
-                            topLeft      = Offset(panelLeft, panelTop),
-                            size         = Size(panelRight - panelLeft, panelH),
-                            cornerRadius = CornerRadius(cornerPx),
-                        )
-                        // Orange border on the white panel
-                        drawRoundRect(
-                            color        = OrangeBorder,
-                            topLeft      = Offset(panelLeft, panelTop),
-                            size         = Size(panelRight - panelLeft, panelH),
-                            cornerRadius = CornerRadius(cornerPx),
-                            style        = Stroke(width = borderWidthPx),
-                        )
-                    }
-
-                    // Reveal scan line
-                    if (revealProgress < 1f && animEnabled) {
-                        val scanY = panelTop + clipH
-                        drawLine(
-                            color       = OrangeScan,
-                            start       = Offset(panelLeft,  scanY),
-                            end         = Offset(panelRight, scanY),
-                            strokeWidth = scanWidthPx,
-                        )
-                    }
-                }
             }
 
-            // ── Layer 3: panel text — two cross-fading layers (English / Original) ──
-            if (response != null && dstRect.width > 0f) {
-                val panelWidthDp  = with(density) { (panelRight - panelLeft).toDp() }
-                val panelHeightDp = with(density) { (panelBottom - panelTop).toDp() }
-                val textPadDp     = 12.dp
-
-                // Pick font size based on text length: 18sp for short, down to 13sp for long.
-                val panelFontSp = when {
-                    englishText.length <= 80  -> 18f
-                    englishText.length <= 160 -> 16f
-                    englishText.length <= 300 -> 14f
-                    else                      -> 13f
-                }
-
-                @Composable
-                fun PanelText(text: String, alpha: Float) {
-                    val scrollState = rememberScrollState()
-                    val scrollMod = if (revealProgress >= 1f) Modifier.verticalScroll(scrollState)
-                                    else Modifier
-                    Box(
-                        modifier = Modifier
-                            .padding(textPadDp)
-                            .then(scrollMod),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text       = text,
-                            color      = PanelText.copy(
-                                alpha  = (revealProgress.coerceIn(0f, 1f)) * alpha,
-                            ),
-                            fontSize   = panelFontSp.sp,
-                            fontFamily = Nunito,
-                            textAlign  = TextAlign.Center,
-                            modifier   = Modifier.graphicsLayer {
-                                translationY = (1f - revealProgress.coerceIn(0f, 1f)) * 24f
-                            },
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(
-                            x = with(density) { panelLeft.toDp() },
-                            y = with(density) { panelTop.toDp() },
-                        )
-                        .size(width = panelWidthDp, height = panelHeightDp)
-                        .clipToBounds(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // English layer
-                    if (englishAlpha > 0f) PanelText(englishText, englishAlpha)
-                    // Original layer (overlapping, cross-fades)
-                    if (originalAlpha > 0f && hasOriginal) PanelText(originalText, originalAlpha)
-                }
-            }
         }
 
-        // ── Layer 4: bottom bar ───────────────────────────────────────────────
+        // ── Layer 3: reading pill ─────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            // Result bar: only shown in Phase 2
-            if (!isAsking) Column(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .drawBehind {
-                        barBlurBitmap?.let { bmp ->
-                            drawImage(bmp,
-                                dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                dstSize   = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
-                            )
-                        }
-                        drawRect(if (barBlurBitmap != null) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f))
-                        drawLine(Color.White.copy(alpha = 0.80f), androidx.compose.ui.geometry.Offset(0f, 1f), androidx.compose.ui.geometry.Offset(size.width, 1f), strokeWidth = 2f)
+                    .height(60.dp)
+                    .graphicsLayer {
+                        alpha        = pillAlpha
+                        translationY = with(density) { pillOffsetDp.dp.toPx() }
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .shadow(
+                        elevation = 12.dp,
+                        shape     = RoundedCornerShape(50),
+                        spotColor = Color.Black.copy(alpha = 0.30f),
+                    )
+                    .background(Color.White, RoundedCornerShape(50)),
             ) {
-                // Chip row: status chip + optional English/Original switch
-                Row(
-                    modifier              = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment     = Alignment.CenterVertically,
+                // Status text — capped at 1.15× font scale, single line, ellipsized
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalDensity provides androidx.compose.ui.unit.Density(
+                        density   = density.density,
+                        fontScale = density.fontScale.coerceAtMost(1.15f),
+                    )
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .background(Color.Black.copy(alpha = 0.08f), RoundedCornerShape(50.dp))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text       = chipText,
-                            color      = GlassDark,
-                            fontSize   = 13.sp,
-                            fontFamily = Nunito,
-                            textAlign  = TextAlign.Center,
-                            maxLines   = 1,
-                            overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!isAsking && hasOriginal) {
-                        Spacer(Modifier.width(8.dp))
-                        // Segmented pill switch
-                        Row(
-                            modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.08f), RoundedCornerShape(50.dp))
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            listOf(false to "English", true to "Original").forEach { (isOrig, label) ->
-                                val selected = showOriginal == isOrig
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50.dp))
-                                        .background(
-                                            if (selected) OrangeBorder else Color.Transparent,
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication        = null,
-                                        ) { showOriginal = isOrig; copied = false }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text       = label,
-                                        color      = if (selected) GlassDark else GlassSecondary,
-                                        fontSize   = 12.sp,
-                                        fontFamily = Fredoka,
-                                        maxLines   = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text       = displayedStatusText,
+                        color      = SheetText.copy(alpha = animTextAlpha),
+                        fontSize   = 17.sp,
+                        fontFamily = Nunito,
+                        maxLines   = 1,
+                        overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier   = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 22.dp, end = 60.dp),
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                // Buttons row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    // Copy button
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(OrangeBorder.copy(alpha = buttonsAlpha))
-                            .then(
-                                if (buttonsAlpha > 0f) Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication        = null,
-                                ) {
-                                    if (displayText.isNotBlank()) {
-                                        clipboard.setText(AnnotatedString(displayText))
-                                        copied = true
-                                    }
-                                } else Modifier
-                            )
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text       = if (copied) "Copied" else "Copy",
-                            color      = GlassDark.copy(alpha = buttonsAlpha),
-                            fontSize   = 15.sp,
-                            fontFamily = Fredoka,
-                        )
-                    }
-                    // Close button
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color.Black.copy(alpha = 0.10f * buttonsAlpha))
-                            .then(
-                                if (buttonsAlpha > 0f) Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication        = null,
-                                    onClick           = onClose,
-                                ) else Modifier
-                            )
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text       = "Close",
-                            color      = GlassDark.copy(alpha = buttonsAlpha),
-                            fontSize   = 15.sp,
-                            fontFamily = Fredoka,
-                        )
-                    }
-                }
-            }
-            // ── Phase 1: reading bar (completely separate layout) ─────────────
-            if (isAsking) {
-                Column(
+
+                // Stop circle — 44dp visual inside 48dp touch target, 8dp from right
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                        .drawBehind {
-                            barBlurBitmap?.let { bmp ->
-                                drawImage(bmp,
-                                    dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                    dstSize   = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
-                                )
-                            }
-                            drawRect(if (barBlurBitmap != null) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f))
-                            drawLine(Color.White.copy(alpha = 0.80f), androidx.compose.ui.geometry.Offset(0f, 1f), androidx.compose.ui.geometry.Offset(size.width, 1f), strokeWidth = 2f)
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 8.dp)
+                        .size(48.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            onClick           = onCancel,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    // Thin indeterminate progress line along top edge
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(Color.Black.copy(alpha = 0.10f)),
-                    ) {
-                        if (animEnabled) {
-                            // Sliding 35%-wide orange segment
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .fillMaxWidth(0.35f)
-                                    .graphicsLayer {
-                                        translationX = progressOffset * size.width / 0.35f
-                                    }
-                                    .background(OrangeBorder),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(OrangeBorder),
-                            )
-                        }
-                    }
-
-                    // Content row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Pet icon — bobs up and down 3dp, no background
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .graphicsLayer {
-                                    translationY = if (animEnabled) (bobOffset * 2f - 1f) * with(density) { 3.dp.toPx() } else 0f
-                                },
-                        ) {
-                            when (petId) {
-                                "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
-                                "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
-                                "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
-                                else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        // Two text lines with cross-fade on stage change
-                        Column(modifier = Modifier.weight(1f)) {
-                            // Line 1: status text + animated dots
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text       = chipText,
-                                    color      = GlassDark,
-                                    fontSize   = 14.sp,
-                                    fontFamily = Nunito,
-                                    maxLines   = 1,
-                                    overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                )
-                                // Animated dots
-                                Row {
-                                    for (i in 0..2) {
-                                        val dotAlpha = if (!animEnabled) 1f else {
-                                            val threshold = i / 3f
-                                            if (dotPhase > threshold) 1f else 0.25f
-                                        }
-                                        Text(
-                                            text     = ".",
-                                            color    = GlassDark.copy(alpha = dotAlpha),
-                                            fontSize = 14.sp,
-                                        )
-                                    }
-                                }
-                            }
-                            // Line 2: hint text
-                            Text(
-                                text       = hintText,
-                                color      = GlassSecondary,
-                                fontSize   = 12.sp,
-                                fontFamily = Nunito,
-                                maxLines   = 2,
-                                overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    // Cancel pill — low emphasis
-                    Box(
-                        modifier = Modifier
-                            .padding(bottom = 12.dp, top = 8.dp)
-                            .border(
-                                width  = 0.5.dp,
-                                color  = Color.Black.copy(alpha = 0.30f),
-                                shape  = RoundedCornerShape(20.dp),
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication        = null,
-                                onClick           = onCancel,
-                            )
-                            .padding(horizontal = 28.dp, vertical = 7.dp),
+                        modifier         = Modifier
+                            .size(44.dp)
+                            .background(Color(0xFFC2502C), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text       = "Cancel",
-                            color      = GlassDark.copy(alpha = 0.65f),
-                            fontSize   = 13.sp,
-                            fontFamily = Fredoka,
-                        )
+                        // White filled rounded square stop icon (16dp)
+                        Canvas(modifier = Modifier.size(16.dp)) {
+                            drawRoundRect(
+                                color        = Color.White,
+                                cornerRadius = CornerRadius(3.dp.toPx()),
+                                size         = this.size,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+// ── ReadingPill previews ──────────────────────────────────────────────────────
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Reading 360dp 1.0×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.0f,
+)
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Reading 360dp 1.5×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.5f,
+)
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Reading 411dp 1.0×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 411,
+    fontScale   = 1.0f,
+)
+@Composable
+private fun PreviewReadingPill_Reading() = PreviewPill("Reading the text...")
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Still reading 360dp 1.0×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.0f,
+)
+@Composable
+private fun PreviewReadingPill_StillReading() = PreviewPill("Still reading, long text...")
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Waking server 360dp 1.0×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.0f,
+)
+@Composable
+private fun PreviewReadingPill_Waking() = PreviewPill("Waking up the server, one moment...")
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name        = "Error 360dp 1.0×",
+    showBackground = true,
+    backgroundColor = 0xFF000000,
+    widthDp     = 360,
+    fontScale   = 1.0f,
+)
+@Composable
+private fun PreviewReadingPill_Error() = PreviewPill("No network connection. Check and retry.")
+
+@Composable
+private fun PreviewPill(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(116.dp)
+            .background(Color(0xFF222222)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
+                .fillMaxWidth()
+                .height(60.dp)
+                .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
+                .background(Color.White, RoundedCornerShape(50)),
+        ) {
+            Text(
+                text       = text,
+                color      = SheetText,
+                fontSize   = 17.sp,
+                fontFamily = Nunito,
+                maxLines   = 1,
+                overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier   = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 22.dp, end = 60.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
+                    .size(44.dp)
+                    .background(Color(0xFFC2502C), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    drawRoundRect(color = Color.White, cornerRadius = CornerRadius(3.dp.toPx()), size = this.size)
+                }
+            }
+        }
+    }
+}
+
 
 // ── ResultScreen ─────────────────────────────────────────────────────────────
 //

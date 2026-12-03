@@ -543,10 +543,8 @@ internal fun DozzieChatOverlay(
             is CircleState.Asking   -> TranslateOverlay(
                 shot     = cs.shot,
                 rect     = cs.rect,
-                response = null,
                 petId    = petId,
                 onCancel = onAskCancel,
-                onClose  = onCircleClose,
             )
             is CircleState.Result   -> ResultScreen(
                 shot     = cs.shot,
