@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
@@ -66,17 +69,19 @@ import androidx.compose.ui.unit.sp
 import com.athif.dozzie.ui.theme.DozzieTheme
 import com.athif.dozzie.ui.theme.Nunito
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
 
 private val Persimmon   = Color(0xFFE8590C)
 private val PillText    = Color(0xFF1F1A17)
 private val PillShimmer = Color(0xFFFFFFFF).copy(alpha = 0.5f)
 
 // Layout constants (also used in tests)
-internal const val H_PAD_DP    = 14
-internal const val V_PAD_DP    = 10
-internal const val DOT_SIZE_DP = 8
-internal const val DOT_GAP_DP  = 8
-internal const val MIN_PILL_DP = 96
+internal const val H_PAD_DP          = 14
+internal const val V_PAD_DP          = 10
+internal const val DOT_SIZE_DP       = 8
+internal const val DOT_GAP_DP        = 8
+internal const val MIN_PILL_DP       = 96
+internal const val MIN_PILL_HEIGHT_DP = 40
 
 /** Pure: max pill width in dp for screen width. */
 internal fun pillMaxWidthDp(screenWidthDp: Int): Int = minOf(260, (screenWidthDp * 0.8f).toInt())
@@ -89,11 +94,42 @@ internal fun pillTargetWidthDp(contentWidthDp: Int, maxPillWidthDp: Int): Int =
 internal fun pillNeedsWrap(contentWidthDp: Int, maxPillWidthDp: Int): Boolean =
     contentWidthDp > maxPillWidthDp - H_PAD_DP * 2
 
+/** Pure: pill height from text height, minimum 40dp. */
+internal fun pillHeightDp(textHeightDp: Int): Int = maxOf(MIN_PILL_HEIGHT_DP, textHeightDp + 2 * V_PAD_DP)
+
+/**
+ * Pure: compute pill dims from raw TextMeasurer pixel outputs.
+ * Testable without Android runtime. Used as a contract for the full layout invariants.
+ */
+internal fun computePillDims(
+    textWidthPx:  Int,
+    textHeightPx: Int,
+    hasDot:       Boolean,
+    maxPillWidthDp: Int,
+    densityPpd:   Float,   // pixels per dp (= DisplayMetrics.density)
+): PillDims {
+    // Ceil px→dp to avoid rounding-down clipping; +2dp horizontal slack for last glyph
+    val textWidthDp  = ceil(textWidthPx  / densityPpd.toDouble()).toInt() + 2
+    val textHeightDp = ceil(textHeightPx / densityPpd.toDouble()).toInt()
+    val dotExtraDp   = if (hasDot) DOT_SIZE_DP + DOT_GAP_DP else 0
+    val contentWidthDp = textWidthDp + dotExtraDp
+    val is2Line = pillNeedsWrap(contentWidthDp, maxPillWidthDp)
+    return PillDims(
+        pillWidthDp  = if (is2Line) maxPillWidthDp else pillTargetWidthDp(contentWidthDp, maxPillWidthDp),
+        pillHeightDp = pillHeightDp(textHeightDp),
+        is2Line      = is2Line,
+    )
+}
+
 /** Layout key for the current pill state. */
 private data class PillStatus(val text: String, val hasDot: Boolean, val hasShimmer: Boolean)
 
-/** Pre-measured dimensions for a PillStatus. */
-private data class PillDims(val pillWidthDp: Int, val contentHeightDp: Float, val is2Line: Boolean)
+/**
+ * Pre-measured pill dimensions.
+ * pillHeightDp is the TOTAL pill height (text + 2×V_PAD_DP); the clip container fills this fully
+ * so the roll animation (10dp slide) has slack before the pill edge.
+ */
+internal data class PillDims(val pillWidthDp: Int, val pillHeightDp: Int, val is2Line: Boolean)
 
 @Composable
 internal fun BubbleStatusPill(
@@ -119,7 +155,19 @@ internal fun BubbleStatusPill(
         Density(density.density, density.fontScale.coerceAtMost(1.15f))
     }
     val textMeasurer   = rememberTextMeasurer()
-    val textStyle      = remember { TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Nunito) }
+    // lineHeight 1.35× + Trim.None: ensures TextMeasurer height includes full descent
+    val textStyle = remember {
+        TextStyle(
+            fontSize    = 13.sp,
+            fontWeight  = FontWeight.Medium,
+            fontFamily  = Nunito,
+            lineHeight  = (13 * 1.35f).sp,
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim      = LineHeightStyle.Trim.None,
+            ),
+        )
+    }
     val maxPillWidthDp = remember(screenWidthDp) { pillMaxWidthDp(screenWidthDp) }
 
     // Track reading stage within CircleState.Asking
@@ -151,18 +199,17 @@ internal fun BubbleStatusPill(
     }
 
     // --- Measure first, animate after ---
-    // Pre-measure target pill dimensions so the animation target is known before the transition.
     val dims = remember(status, maxPillWidthDp, cappedDensity) {
         measurePillDims(textMeasurer, status, textStyle, maxPillWidthDp, cappedDensity)
     }
 
-    // Single width/height/corner animation driven by pre-measured target — not by layout size.
+    // Animate ONLY width, pill height, and corner — driven by pre-measured target.
     // animateContentSize is NOT used: it passes intermediate sizes as constraints to children.
     val animSpec: androidx.compose.animation.core.AnimationSpec<Dp> =
         if (animEnabled) tween(220, easing = FastOutSlowInEasing) else tween(0)
-    val animPillWidth     by animateDpAsState(dims.pillWidthDp.dp,                    animSpec, label = "pillW")
-    val animContentHeight by animateDpAsState(dims.contentHeightDp.dp,                animSpec, label = "pillH")
-    val animCorner        by animateDpAsState(if (dims.is2Line) 20.dp else 50.dp,     animSpec, label = "pillC")
+    val animPillWidth  by animateDpAsState(dims.pillWidthDp.dp,                      animSpec, label = "pillW")
+    val animPillHeight by animateDpAsState(dims.pillHeightDp.dp,                     animSpec, label = "pillH")
+    val animCorner     by animateDpAsState(if (dims.is2Line) 20.dp else 50.dp,       animSpec, label = "pillC")
     val pillShape = RoundedCornerShape(animCorner)
 
     // Shimmer phase: Animatable — changes drive redraw only (read in drawWithContent draw phase)
@@ -191,25 +238,24 @@ internal fun BubbleStatusPill(
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = pillScale; scaleY = pillScale }
-            .width(animPillWidth)                           // explicit animated width — no animateContentSize
+            .width(animPillWidth)
+            .height(animPillHeight)                     // explicit pill height — no vertical padding needed
             .shadow(6.dp, pillShape, spotColor = Color.Black.copy(alpha = 0.18f))
-            .background(Color.White, pillShape)
+            .clip(pillShape)                            // clip content (not shadow) to rounded corners
+            .background(Color.White)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication        = null,
                 onClick           = onClick,
             )
-            .padding(horizontal = H_PAD_DP.dp, vertical = V_PAD_DP.dp),
+            .padding(horizontal = H_PAD_DP.dp),         // horizontal padding only; height handles vertical
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Fixed-height clipping container: text rolls inside at target height.
-        // The pill background (above) animates independently via animateDpAsState.
-        // clipToBounds ensures overflowing text (at natural width) is clipped, not squeezed.
+        // Clip container fills the WHOLE pill height: text is vertically centered inside,
+        // so the 10dp roll slide has ample slack (≈10dp) before the pill edge.
+        // Text is never re-measured at intermediate widths during the width animation.
         Box(
-            modifier         = Modifier
-                .fillMaxWidth()
-                .height(animContentHeight)
-                .clipToBounds(),
+            modifier         = Modifier.fillMaxSize().clipToBounds(),
             contentAlignment = Alignment.CenterStart,
         ) {
             AnimatedContent(
@@ -218,7 +264,6 @@ internal fun BubbleStatusPill(
                     if (animEnabled) {
                         val enter = slideInVertically(tween(260)) { slideOffsetPx } + fadeIn(tween(260))
                         val exit  = slideOutVertically(tween(180)) { -slideOffsetPx } + fadeOut(tween(180))
-                        // No SizeTransform: outer animateDpAsState owns the size animation
                         enter togetherWith exit
                     } else {
                         androidx.compose.animation.EnterTransition.None togetherWith
@@ -227,7 +272,6 @@ internal fun BubbleStatusPill(
                 },
                 label = "pillContent",
             ) { s ->
-                // Per-status dims (each composable in the transition gets its own pre-measured dims)
                 val sDims = remember(s, maxPillWidthDp, cappedDensity) {
                     measurePillDims(textMeasurer, s, textStyle, maxPillWidthDp, cappedDensity)
                 }
@@ -240,6 +284,7 @@ internal fun BubbleStatusPill(
                         shimmerPhase = shimmerPhase,
                         is2Line      = sDims.is2Line,
                         maxContentDp = (maxPillWidthDp - H_PAD_DP * 2).dp,
+                        textStyle    = textStyle,
                     )
                 }
             }
@@ -256,12 +301,11 @@ private fun PillTextContent(
     shimmerPhase: Animatable<Float, AnimationVector1D>,
     is2Line:      Boolean,
     maxContentDp: Dp,
+    textStyle:    TextStyle,
 ) {
-    // For 1-line: fillMaxWidth so text is constrained to (and clipped by) the animated content area.
-    // For 2-line: fixed width at max content width so it never re-wraps during width animation.
     val sizeModifier = if (is2Line) Modifier.width(maxContentDp) else Modifier.fillMaxWidth()
 
-    // Shimmer applied only to the text layer via offscreen compositing — not to the whole pill.
+    // Shimmer applied only to the text layer via offscreen compositing — not the whole pill.
     // shimmerPhase.value is read inside drawWithContent (draw phase only → no recomposition per frame).
     val shimmerModifier = if (hasShimmer) {
         Modifier
@@ -284,15 +328,12 @@ private fun PillTextContent(
     } else Modifier
 
     Text(
-        text       = text,
-        color      = PillText,
-        fontSize   = 13.sp,
-        fontWeight = FontWeight.Medium,
-        fontFamily = Nunito,
-        softWrap   = is2Line,
-        maxLines   = if (is2Line) 2 else 1,
-        overflow   = TextOverflow.Clip,
-        modifier   = sizeModifier.then(shimmerModifier),
+        text     = text,
+        style    = textStyle.copy(color = PillText),
+        softWrap = is2Line,
+        maxLines = if (is2Line) 2 else 1,
+        overflow = TextOverflow.Clip,
+        modifier = sizeModifier.then(shimmerModifier),
     )
 }
 
@@ -315,20 +356,27 @@ private fun PillReadyContent(animEnabled: Boolean) {
         Box(Modifier.size(DOT_SIZE_DP.dp).background(Persimmon, CircleShape))
         Spacer(Modifier.width(DOT_GAP_DP.dp))
         Text(
-            text       = "Translation ready",
-            color      = PillText,
-            fontSize   = 13.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = Nunito,
-            softWrap   = false,
-            maxLines   = 1,
+            text     = "Translation ready",
+            style    = TextStyle(
+                fontSize   = 13.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = Nunito,
+                color      = PillText,
+                lineHeight  = (13 * 1.35f).sp,
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim      = LineHeightStyle.Trim.None,
+                ),
+            ),
+            softWrap = false,
+            maxLines = 1,
         )
     }
 }
 
-// ── Pure measurement helper (no Android UI, no @Composable) ──────────────────
+// ── Pure measurement helper ───────────────────────────────────────────────────
 
-/** Measure target pill width, content height, and wrap decision from status text. */
+/** Measure target pill width, pill height, and wrap decision from status text. */
 private fun measurePillDims(
     measurer:       TextMeasurer,
     status:         PillStatus,
@@ -347,35 +395,27 @@ private fun measurePillDims(
         constraints = Constraints(),
         density     = density,
     )
-    val textWidthDp  = with(density) { r1.size.width.toDp() }.value
-    val textHeightDp = with(density) { r1.size.height.toDp() }.value
 
-    val dotExtraDp = if (status.hasDot) DOT_SIZE_DP + DOT_GAP_DP else 0
-    val contentWidthDp = textWidthDp + dotExtraDp
-
-    val is2Line = pillNeedsWrap(contentWidthDp.toInt(), maxPillWidthDp)
-    return if (is2Line) {
-        // Measure 2-line height at constrained width
-        val maxCpx = with(density) { maxContentDp.dp.roundToPx() }
-        val r2 = measurer.measure(
-            text        = AnnotatedString(status.text),
-            style       = style,
-            softWrap    = true,
-            maxLines    = 2,
-            constraints = Constraints(maxWidth = maxCpx),
-            density     = density,
-        )
-        PillDims(
-            pillWidthDp     = maxPillWidthDp,
-            contentHeightDp = with(density) { r2.size.height.toDp() }.value,
-            is2Line         = true,
-        )
-    } else {
-        PillDims(
-            pillWidthDp     = pillTargetWidthDp(contentWidthDp.toInt(), maxPillWidthDp),
-            contentHeightDp = textHeightDp,
-            is2Line         = false,
-        )
+    return computePillDims(
+        textWidthPx    = r1.size.width,
+        textHeightPx   = r1.size.height,
+        hasDot         = status.hasDot,
+        maxPillWidthDp = maxPillWidthDp,
+        densityPpd     = density.density,
+    ).let { dims ->
+        if (dims.is2Line) {
+            // Re-measure at constrained width to get accurate 2-line height
+            val maxCpx = with(density) { maxContentDp.dp.roundToPx() }
+            val r2 = measurer.measure(
+                text        = AnnotatedString(status.text),
+                style       = style,
+                softWrap    = true,
+                maxLines    = 2,
+                constraints = Constraints(maxWidth = maxCpx),
+                density     = density,
+            )
+            dims.copy(pillHeightDp = pillHeightDp(ceil(with(density) { r2.size.height.toDp() }.value.toDouble()).toInt()))
+        } else dims
     }
 }
 
@@ -444,7 +484,72 @@ private fun PreviewPillWaking15()       = DozzieTheme { BubbleStatusPill(makeFai
 @Preview(name = "Failed Upstream 1.5",     widthDp = 320, heightDp = 80, fontScale = 1.5f) @Composable
 private fun PreviewPillUpstream15()     = DozzieTheme { BubbleStatusPill(makeFailedState(AskFailureKind.UpstreamError), onClick = {}) }
 
-// near-edge (narrow viewport) — pill must not overflow
+// descender-heavy: check g, y, p, j, q are fully visible and last glyph is not clipped
+@Preview(name = "Descenders 1.0",  widthDp = 320, heightDp = 60) @Composable
+private fun PreviewPillDescenders10() = DozzieTheme {
+    Box(
+        modifier = Modifier
+            .width(220.dp).height(MIN_PILL_HEIGHT_DP.dp)
+            .background(Color.White, RoundedCornerShape(50.dp))
+            .clip(RoundedCornerShape(50.dp))
+            .padding(horizontal = H_PAD_DP.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            "gypjq long ready Tamil: தமிழ்",
+            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Nunito, color = PillText,
+                lineHeight = (13 * 1.35f).sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)),
+            softWrap = false, maxLines = 1, overflow = TextOverflow.Clip,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+@Preview(name = "Descenders 1.5",  widthDp = 320, heightDp = 80, fontScale = 1.5f) @Composable
+private fun PreviewPillDescenders15() = DozzieTheme {
+    Box(
+        modifier = Modifier
+            .width(220.dp).height(MIN_PILL_HEIGHT_DP.dp)
+            .background(Color.White, RoundedCornerShape(50.dp))
+            .clip(RoundedCornerShape(50.dp))
+            .padding(horizontal = H_PAD_DP.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            "gypjq long ready Tamil: தமிழ்",
+            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Nunito, color = PillText,
+                lineHeight = (13 * 1.35f).sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)),
+            softWrap = false, maxLines = 1, overflow = TextOverflow.Clip,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+// mid-roll simulation: two texts overlapping at ±5dp, 50% alpha — verify descenders are visible
+@Preview(name = "Mid-roll descenders 1.0", widthDp = 280, heightDp = 60) @Composable
+private fun PreviewPillMidRoll10() = DozzieTheme {
+    Box(
+        modifier = Modifier
+            .width(220.dp).height(MIN_PILL_HEIGHT_DP.dp)
+            .background(Color.White, RoundedCornerShape(50.dp))
+            .clip(RoundedCornerShape(50.dp))
+            .clipToBounds()
+            .padding(horizontal = H_PAD_DP.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Nunito,
+            lineHeight = (13 * 1.35f).sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+        val density = LocalDensity.current
+        val offset  = with(density) { 5.dp.toPx() }
+        Text("Still reading, long text...", style = style.copy(color = PillText.copy(alpha = 0.5f)),
+            softWrap = false, maxLines = 1, overflow = TextOverflow.Clip,
+            modifier = Modifier.fillMaxWidth().graphicsLayer { translationY = -offset })
+        Text("Almost there...", style = style.copy(color = PillText.copy(alpha = 0.5f)),
+            softWrap = false, maxLines = 1, overflow = TextOverflow.Clip,
+            modifier = Modifier.fillMaxWidth().graphicsLayer { translationY = offset })
+    }
+}
+
+// near-edge — pill must not overflow
 @Preview(name = "Still reading narrow 1.0", widthDp = 200, heightDp = 60) @Composable
 private fun PreviewPillNarrow10()       = DozzieTheme { BubbleStatusPill(makeAskingState(9_000L),    onClick = {}) }
 @Preview(name = "Still reading narrow 1.5", widthDp = 200, heightDp = 80, fontScale = 1.5f) @Composable
