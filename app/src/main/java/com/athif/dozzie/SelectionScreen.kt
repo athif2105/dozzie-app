@@ -548,12 +548,12 @@ internal fun TranslateOverlay(
         }
     }
 
-    // ── Pulse animation (Phase 1 only) ────────────────────────────────────────
+    // ── Pulse + reading scan loop (Phase 1 only) ─────────────────────────────
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue  = 1.00f,
         targetValue   = 1.012f,
-        animationSpec = infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label         = "pulseScale",
     )
     val pulseAlpha by pulseTransition.animateFloat(
@@ -562,14 +562,42 @@ internal fun TranslateOverlay(
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label         = "pulseAlpha",
     )
+    // 0→1 looping scan inside the region while reading; 1600ms ease-in-out per sweep.
+    val readingScanProgress by pulseTransition.animateFloat(
+        initialValue  = 0f,
+        targetValue   = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(1600, easing = androidx.compose.animation.core.EaseInOut),
+            RepeatMode.Restart,
+        ),
+        label         = "readingScan",
+    )
 
     // ── Scan-line reveal (Phase 2) ────────────────────────────────────────────
     var revealProgress by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
     var buttonsAlpha   by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
     var copied         by remember { mutableStateOf(false) }
 
+    // English / Original switch
+    var showOriginal by remember { mutableStateOf(false) }
+    val hasOriginal = !response?.original.isNullOrBlank()
+
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
-    val displayText = response?.let { r -> r.english?.takeIf { it.isNotBlank() } ?: r.reply } ?: ""
+    val englishText  = response?.let { r -> r.english?.takeIf { it.isNotBlank() } ?: r.reply } ?: ""
+    val originalText = response?.original?.takeIf { it.isNotBlank() } ?: ""
+    val displayText  = if (showOriginal && hasOriginal) originalText else englishText
+
+    // Cross-fade alpha for the two text layers (200ms).
+    val englishAlpha  by androidx.compose.animation.core.animateFloatAsState(
+        targetValue   = if (!showOriginal) 1f else 0f,
+        animationSpec = tween(200),
+        label         = "engAlpha",
+    )
+    val originalAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue   = if (showOriginal) 1f else 0f,
+        animationSpec = tween(200),
+        label         = "origAlpha",
+    )
 
     androidx.compose.runtime.LaunchedEffect(response) {
         if (response != null && animEnabled) {
@@ -667,6 +695,8 @@ internal fun TranslateOverlay(
             val borderColor = if (isAsking) OrangeBorder.copy(alpha = pulseAlpha) else OrangeBorder
             val borderScale = if (isAsking && animEnabled) pulseScale else 1f
 
+            val trailDpPx = with(density) { 24.dp.toPx() }
+
             androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = (panelLeft + panelRight) / 2f
                 val cy = (panelTop  + panelBottom) / 2f
@@ -685,6 +715,37 @@ internal fun TranslateOverlay(
                     cornerRadius = CornerRadius(cornerPx),
                     style        = Stroke(width = borderWidthPx),
                 )
+
+                if (isAsking && animEnabled) {
+                    // Looping reading scan: faint trail + bright scan line, clipped to region.
+                    val regionH = panelBottom - panelTop
+                    val scanY   = panelTop + regionH * readingScanProgress
+                    clipRect(left = panelLeft, top = panelTop, right = panelRight, bottom = panelBottom) {
+                        // Trail above the line
+                        val trailTop = scanY - trailDpPx
+                        if (trailTop < scanY) {
+                            drawRect(
+                                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        OrangeScan.copy(alpha = 0f),
+                                        OrangeScan.copy(alpha = 0.15f),
+                                    ),
+                                    startY = trailTop,
+                                    endY   = scanY,
+                                ),
+                                topLeft = Offset(panelLeft, trailTop.coerceAtLeast(panelTop)),
+                                size    = Size(panelRight - panelLeft, (scanY - trailTop.coerceAtLeast(panelTop)).coerceAtLeast(0f)),
+                            )
+                        }
+                        // Scan line
+                        drawLine(
+                            color       = OrangeScan,
+                            start       = Offset(panelLeft,  scanY),
+                            end         = Offset(panelRight, scanY),
+                            strokeWidth = scanWidthPx,
+                        )
+                    }
+                }
 
                 if (response != null) {
                     val panelH = panelBottom - panelTop
@@ -705,7 +766,7 @@ internal fun TranslateOverlay(
                         )
                     }
 
-                    // Scan line
+                    // Reveal scan line
                     if (revealProgress < 1f && animEnabled) {
                         val scanY = panelTop + clipH
                         drawLine(
@@ -718,11 +779,37 @@ internal fun TranslateOverlay(
                 }
             }
 
-            // ── Layer 3: panel text (uses Compose text, slides up per word) ───
+            // ── Layer 3: panel text — two cross-fading layers (English / Original) ──
             if (response != null && dstRect.width > 0f) {
                 val panelWidthDp  = with(density) { (panelRight - panelLeft).toDp() }
                 val panelHeightDp = with(density) { (panelBottom - panelTop).toDp() }
                 val textPadDp     = 12.dp
+
+                @Composable
+                fun PanelText(text: String, alpha: Float) {
+                    val scrollState = rememberScrollState()
+                    val scrollMod = if (revealProgress >= 1f) Modifier.verticalScroll(scrollState)
+                                    else Modifier
+                    Box(
+                        modifier = Modifier
+                            .padding(textPadDp)
+                            .then(scrollMod),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text       = text,
+                            color      = Color.White.copy(
+                                alpha  = (revealProgress.coerceIn(0f, 1f)) * alpha,
+                            ),
+                            fontSize   = 14.sp,
+                            fontFamily = Nunito,
+                            textAlign  = TextAlign.Center,
+                            modifier   = Modifier.graphicsLayer {
+                                translationY = (1f - revealProgress.coerceIn(0f, 1f)) * 24f
+                            },
+                        )
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -734,29 +821,10 @@ internal fun TranslateOverlay(
                         .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val scrollState = rememberScrollState()
-                    val scrollMod = if (revealProgress >= 1f) Modifier.verticalScroll(scrollState)
-                                    else Modifier
-
-                    Box(
-                        modifier = Modifier
-                            .padding(textPadDp)
-                            .then(scrollMod),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text       = displayText,
-                            color      = Color.White.copy(
-                                alpha  = revealProgress.coerceIn(0f, 1f),
-                            ),
-                            fontSize   = 14.sp,
-                            fontFamily = Nunito,
-                            textAlign  = TextAlign.Center,
-                            modifier   = Modifier.graphicsLayer {
-                                translationY = (1f - revealProgress.coerceIn(0f, 1f)) * 24f
-                            },
-                        )
-                    }
+                    // English layer
+                    if (englishAlpha > 0f) PanelText(englishText, englishAlpha)
+                    // Original layer (overlapping, cross-fades)
+                    if (originalAlpha > 0f && hasOriginal) PanelText(originalText, originalAlpha)
                 }
             }
         }
@@ -775,19 +843,63 @@ internal fun TranslateOverlay(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Status chip
-                Box(
-                    modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                // Chip row: status chip + optional English/Original switch
+                Row(
+                    modifier              = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment     = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text       = chipText,
-                        color      = Color.White,
-                        fontSize   = 13.sp,
-                        fontFamily = Nunito,
-                        textAlign  = TextAlign.Center,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text       = chipText,
+                            color      = Color.White,
+                            fontSize   = 13.sp,
+                            fontFamily = Nunito,
+                            textAlign  = TextAlign.Center,
+                            maxLines   = 1,
+                            overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!isAsking && hasOriginal) {
+                        Spacer(Modifier.width(8.dp))
+                        // Segmented pill switch
+                        Row(
+                            modifier = Modifier
+                                .background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(50.dp))
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf(false to "English", true to "Original").forEach { (isOrig, label) ->
+                                val selected = showOriginal == isOrig
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50.dp))
+                                        .background(
+                                            if (selected) OrangeBorder else Color.Transparent,
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication        = null,
+                                        ) { showOriginal = isOrig; copied = false }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text       = label,
+                                        color      = if (selected) Color(0xFF1A0A00) else Color.White.copy(alpha = 0.70f),
+                                        fontSize   = 12.sp,
+                                        fontFamily = Fredoka,
+                                        maxLines   = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 // Buttons row — always laid out to fix bar height; hidden in Phase 1
