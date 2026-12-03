@@ -9,47 +9,38 @@ class ResultLayoutTest {
 
     // Screen: 360×800dp, safeTop=28dp, safeBottom=16dp
     private fun layout(
-        cropW: Int   = 400,
-        cropH: Int   = 200,
         textH: Float = 0f,
-        screen: Pair<Float,Float> = 360f to 800f,
+        screen: Pair<Float, Float> = 360f to 800f,
         safeTop: Float = 28f,
         safeBottom: Float = 16f,
     ) = computeResultLayout(
-        screenWidthDp         = screen.first,
-        screenHeightDp        = screen.second,
-        safeTopDp             = safeTop,
-        safeBottomDp          = safeBottom,
-        cropWidthPx           = cropW,
-        cropHeightPx          = cropH,
-        textHeightDp          = textH,
+        screenWidthDp  = screen.first,
+        screenHeightDp = screen.second,
+        safeTopDp      = safeTop,
+        safeBottomDp   = safeBottom,
+        textHeightDp   = textH,
     )
 
-    @Test fun `card top equals safeTop plus 24dp`() {
+    @Test fun `input pill top equals screen minus nav minus margin minus pill height`() {
         val l = layout()
-        assertEquals(28f + 24f, l.cardTopDp, 0.01f)
+        // safeBottom=16, pillBottomMargin=28, pillHeight=60 → pillTop = 800-16-28-60 = 696
+        assertEquals(800f - 16f - 28f - 60f, l.inputPillTopFromTopDp, 0.01f)
     }
 
-    @Test fun `square crop stays within 30pct screen height`() {
-        val l = layout(cropW = 200, cropH = 200)
-        assertTrue("card <= 30%", l.cardHeightDp <= 800f * 0.30f + 0.01f)
+    @Test fun `sheet bottom is pill top minus gap`() {
+        val l = layout()
+        // pillTop=696, sheetPillGap=12 → sheetBottom=684
+        assertEquals(l.inputPillTopFromTopDp - 12f, l.sheetBottomFromTopDp, 0.01f)
     }
 
-    @Test fun `tiny crop gets minimum card height 60dp`() {
-        val l = layout(cropW = 10, cropH = 1)
-        assertTrue("min height", l.cardHeightDp >= 60f)
+    @Test fun `sheet max height does not exceed 70pct of screen`() {
+        val l = layout()
+        assertTrue("sheet <= 70%", l.sheetMaxHeightDp <= 800f * 0.70f + 0.01f)
     }
 
-    @Test fun veryWideCropAspectLessThan1() {
-        val l = layout(cropW = 1200, cropH = 100)
-        // natural height < 60dp minimum → minimum applies
-        assertTrue("card >= 60dp minimum", l.cardHeightDp >= 60f)
-        assertTrue("card <= 30% screen", l.cardHeightDp <= 800f * 0.30f + 0.01f)
-    }
-
-    @Test fun `very tall crop is capped at 30pct`() {
-        val l = layout(cropW = 100, cropH = 2000)
-        assertEquals(800f * 0.30f, l.cardHeightDp, 0.01f)
+    @Test fun `sheet max height does not exceed sheet bottom from top`() {
+        val l = layout()
+        assertTrue("sheet <= sheetBottom", l.sheetMaxHeightDp <= l.sheetBottomFromTopDp + 0.01f)
     }
 
     @Test fun `short text does not scroll`() {
@@ -62,19 +53,27 @@ class ResultLayoutTest {
         assertTrue("scroll for long text", l.textScrolls)
     }
 
-    @Test fun `large font scale does not clip sheet text area below 40dp`() {
-        // fontScale 1.5 makes text tall; sheetTextMaxDp must stay >= 40dp
+    @Test fun `text area never below 40dp`() {
         val l = layout(textH = 9999f)
         assertTrue("text area >= 40dp", l.sheetTextMaxHeightDp >= 40f)
     }
 
-    @Test fun `411dp wide screen — card wider, still capped at 30pct`() {
-        val l = layout(screen = 411f to 891f, cropW = 300, cropH = 300)
-        assertTrue("card <= 30%", l.cardHeightDp <= 891f * 0.30f + 0.01f)
+    @Test fun `411dp wide screen — layout consistent`() {
+        val l = layout(screen = 411f to 891f)
+        assertTrue("sheet <= 70%", l.sheetMaxHeightDp <= 891f * 0.70f + 0.01f)
+        assertTrue("sheet <= sheetBottom", l.sheetMaxHeightDp <= l.sheetBottomFromTopDp + 0.01f)
     }
 
-    @Test fun `zero-size crop falls back gracefully`() {
-        val l = layout(cropW = 0, cropH = 0)
-        assertTrue("card >= 60dp", l.cardHeightDp >= 60f)
+    @Test fun `small screen 360x640dp still produces usable layout`() {
+        val l = layout(screen = 360f to 640f, safeTop = 24f, safeBottom = 48f)
+        assertTrue("sheet >= 80dp minimum", l.sheetMaxHeightDp >= 80f)
+        assertTrue("text area >= 40dp", l.sheetTextMaxHeightDp >= 40f)
+        assertTrue("inputPillTop > 0", l.inputPillTopFromTopDp > 0f)
+    }
+
+    @Test fun `input pill always above nav bar`() {
+        val l = layout(safeBottom = 48f)
+        // pillTop < screenH - safeBottom
+        assertTrue("pill above nav", l.inputPillTopFromTopDp < 800f - 48f)
     }
 }

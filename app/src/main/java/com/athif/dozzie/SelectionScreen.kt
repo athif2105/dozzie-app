@@ -98,6 +98,27 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Canvas
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.widget.Toast
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.Velocity
 import com.athif.dozzie.ui.theme.Fredoka
 import com.athif.dozzie.ui.theme.KoalaPeach
 import com.athif.dozzie.ui.theme.Nunito
@@ -772,12 +793,21 @@ internal fun TranslateOverlay(
 
         }
 
-        // ── Layer 3: reading pill ─────────────────────────────────────────────
+        // ── Layer 3: reading pill + minimize button ───────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
+            // Minimize (top-right, below statusBar + 12dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 12.dp, end = 20.dp),
+            ) {
+                MinimizeButton(onClick = onCancel)
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -960,19 +990,121 @@ private val SheetCaption  = Color(0xFF6F665E)
 private val GrabberColor  = Color(0xFFD6D1CB)
 private val IconStroke    = Color(0xFFE8590C)
 
+// ── Pure text helpers ─────────────────────────────────────────────────────────
+
+private val QUOTE_CHARS = setOf('"', '“', '”', '‘', '’', '\'')
+
+private fun stripQuotes(text: String): String =
+    text.trim().trimStart { it in QUOTE_CHARS }.trimEnd { it in QUOTE_CHARS }.trim()
+
+/** Returns (title, body) after applying headline and quote-stripping. */
+private fun extractTitleBody(headline: String?, english: String): Pair<String?, String> {
+    val stripped = stripQuotes(english.trim())
+    if (!headline.isNullOrBlank()) {
+        val title = stripQuotes(headline.trim())
+        var body = stripped
+        if (body.startsWith(title)) body = body.removePrefix(title).trimStart('\n', '\r', ' ')
+        return Pair(title.takeIf { it.isNotBlank() }, body)
+    }
+    val lines = stripped.lines().filter { it.isNotBlank() }
+    return if (lines.size >= 2 && lines[0].length < 100) {
+        Pair(stripQuotes(lines[0]), stripQuotes(lines.drop(1).joinToString("\n")))
+    } else {
+        Pair(null, stripped)
+    }
+}
+
+// ── Shared composables ────────────────────────────────────────────────────────
+
+@Composable
+private fun MinimizeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .shadow(4.dp, RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.20f))
+            .background(Color.White, RoundedCornerShape(50))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication        = null,
+                onClick           = onClick,
+            )
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector        = Icons.Outlined.ExpandMore,
+                contentDescription = "Minimize",
+                tint               = SheetText,
+                modifier           = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text       = "Minimize",
+                color      = SheetText,
+                fontSize   = 14.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = Nunito,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomInputPill(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
+            .background(Color.White, RoundedCornerShape(50))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication        = null,
+            ) {
+                Toast.makeText(context, "Follow-up questions are coming soon", Toast.LENGTH_SHORT).show()
+            },
+    ) {
+        Text(
+            text       = "Ask Dozzie about this",
+            color      = SheetCaption,
+            fontSize   = 16.sp,
+            fontFamily = Nunito,
+            maxLines   = 1,
+            modifier   = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 22.dp, end = 60.dp),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp)
+                .size(40.dp)
+                .background(OrangeBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector        = Icons.Outlined.Mic,
+                contentDescription = "Mic",
+                tint               = Color.White,
+                modifier           = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun ResultScreen(
     shot:     Bitmap,
-    crop:     Bitmap,
-    rect:     PixelRect,
     response: AskResponse,
-    petId:    String = "koala",
     onClose:  () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val context = LocalContext.current
-    val view    = LocalView.current
-    val scope   = rememberCoroutineScope()
+    val density   = LocalDensity.current
+    val context   = LocalContext.current
+    val view      = LocalView.current
+    val scope     = rememberCoroutineScope()
+    val isPreview = LocalInspectionMode.current
 
     val animScale = remember {
         android.provider.Settings.Global.getFloat(
@@ -983,56 +1115,103 @@ internal fun ResultScreen(
     }
     val animEnabled = animScale > 0f
 
-    // dstRect for background screenshot mapping
+    // ── TTS ───────────────────────────────────────────────────────────────────
+    val ttsReadyState   = remember { mutableStateOf(false) }
+    val isSpeakingState = remember { mutableStateOf(false) }
+    val tts: TextToSpeech? = if (!isPreview) remember {
+        TextToSpeech(context) { status ->
+            ttsReadyState.value = status == TextToSpeech.SUCCESS
+        }.apply {
+            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?)  { isSpeakingState.value = false }
+                override fun onError(id: String?) { isSpeakingState.value = false }
+            })
+        }
+    } else null
+    var ttsReady   by ttsReadyState
+    var isSpeaking by isSpeakingState
+    DisposableEffect(Unit) { onDispose { tts?.stop(); tts?.shutdown() } }
+
+    // ── Dismiss guard ─────────────────────────────────────────────────────────
+    var closing by remember { mutableStateOf(false) }
+    val closeOffsetY by animateFloatAsState(
+        targetValue      = if (closing) with(density) { 400.dp.toPx() } else 0f,
+        animationSpec    = tween(200),
+        finishedListener = { if (closing) onClose() },
+        label            = "closeY",
+    )
+    fun dismiss() {
+        if (closing) return
+        tts?.stop(); isSpeakingState.value = false
+        closing = true
+    }
+
+    // ── Sheet entrance ────────────────────────────────────────────────────────
+    var sheetEntering by remember { mutableStateOf(animEnabled) }
+    val entranceProgress by animateFloatAsState(
+        targetValue   = if (sheetEntering) 0f else 1f,
+        animationSpec = tween(350, easing = EaseOutQuart),
+        label         = "entrance",
+    )
+    LaunchedEffect(Unit) { sheetEntering = false }
+
+    // ── dstRect for background screenshot ────────────────────────────────────
     var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
     val shotBmp = remember(shot) { shot.asImageBitmap() }
-    val cropBmp = remember(crop) { crop.asImageBitmap() }
 
-    // Compose the share text once
+    // ── Text ──────────────────────────────────────────────────────────────────
     val englishText = response.english?.takeIf { it.isNotBlank() } ?: response.reply
+    val (titleText, bodyText) = remember(response.headline, englishText) {
+        extractTitleBody(response.headline, englishText)
+    }
     val shareText = buildString {
         append(englishText)
-        if (!response.meaning.isNullOrBlank()) {
-            append("\n\nWhat it means: ")
-            append(response.meaning)
-        }
+        if (!response.meaning.isNullOrBlank()) append("\n\nWhat it means: ${response.meaning}")
     }
 
-    // Parse title vs body: if ≥2 lines and first line < 100 chars, split
-    val lines       = englishText.lines().filter { it.isNotBlank() }
-    val hasTitle    = lines.size >= 2 && lines[0].length < 100
-    val titleText   = if (hasTitle) lines[0] else null
-    val bodyText    = if (hasTitle) lines.drop(1).joinToString("\n") else englishText
+    // ── Icon row state ────────────────────────────────────────────────────────
+    var thumbsUpActive   by remember { mutableStateOf(false) }
+    var thumbsDownActive by remember { mutableStateOf(false) }
+    var showMoreMenu     by remember { mutableStateOf(false) }
+    var showOriginal     by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val hasOriginal = !response.original.isNullOrBlank()
 
-    // Animation: 0→1 over 350ms
-    var animProgress by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
-    LaunchedEffect(Unit) {
-        if (!animEnabled) return@LaunchedEffect
-        val start = android.os.SystemClock.elapsedRealtime()
-        while (true) {
-            val t = ((android.os.SystemClock.elapsedRealtime() - start) / 350f).coerceIn(0f, 1f)
-            // Ease-out quart: 1 - (1-t)^4
-            val eased = 1f - (1f - t) * (1f - t) * (1f - t) * (1f - t)
-            animProgress = eased
-            if (t >= 1f) break
-            delay(16L)
+    // ── Swipe-to-dismiss via NestedScrollConnection ───────────────────────────
+    val sheetDragState   = remember { mutableStateOf(0f) }
+    val dismissThreshPx  = with(density) { 80.dp.toPx() }
+    val scrollState      = rememberScrollState()
+    val nestedScrollConn = remember(dismissThreshPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                return if (source == NestedScrollSource.UserInput && available.y > 0) {
+                    sheetDragState.value = (sheetDragState.value + available.y).coerceAtLeast(0f)
+                    androidx.compose.ui.geometry.Offset(0f, available.y)
+                } else if (source == NestedScrollSource.UserInput && available.y < 0 && sheetDragState.value > 0) {
+                    val consume = (-available.y).coerceAtMost(sheetDragState.value)
+                    sheetDragState.value -= consume
+                    androidx.compose.ui.geometry.Offset(0f, -consume)
+                } else androidx.compose.ui.geometry.Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                return if (sheetDragState.value >= dismissThreshPx) {
+                    dismiss(); available
+                } else if (sheetDragState.value > 0) {
+                    sheetDragState.value = 0f; Velocity.Zero
+                } else Velocity.Zero
+            }
         }
     }
+    val sheetTranslationY = when {
+        closing -> closeOffsetY + sheetDragState.value.coerceAtLeast(0f)
+        else    -> (1f - entranceProgress) * with(density) { 400.dp.toPx() } + sheetDragState.value.coerceAtLeast(0f)
+    }
 
-    var copied by remember { mutableStateOf(false) }
-    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    // ── Root ──────────────────────────────────────────────────────────────────
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication        = null,
-                onClick           = onClose,
-            ),
-    ) {
-        // ── Background: frozen screenshot + 50% dim ───────────────────────────
+        // Background screenshot + 50% dim
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -1069,233 +1248,285 @@ internal fun ResultScreen(
             }
         }
 
-        // ── Content layer (safe-area aware) ───────────────────────────────────
+        // Tap-to-close background layer (absorbed by sheet/pill/minimize above)
+        Box(modifier = Modifier.fillMaxSize().clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication        = null,
+        ) { dismiss() })
+
+        // Minimize button: top-right, below statusBar + 12dp
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 20.dp)
+                .graphicsLayer { alpha = entranceProgress },
+        ) {
+            MinimizeButton(onClick = ::dismiss)
+        }
+
+        // Sheet + input pill (safe-area aware)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                // Absorb taps on content so they don't propagate to dimmed bg close
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication        = null,
-                    onClick           = {},
-                ),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            val screenWDp = maxWidth
-            val screenHDp = maxHeight
+            val maxSheetH = maxHeight * 0.70f
 
-            // ── Crop card ─────────────────────────────────────────────────────
-            val sideMarginDp  = 20.dp
-            val cardTopDp     = 24.dp
-            val cardWidthDp   = screenWDp - sideMarginDp * 2
-            val aspectRatio   = if (crop.width > 0 && crop.height > 0)
-                crop.height.toFloat() / crop.width.toFloat() else 1f
-            val maxCardHDp    = screenHDp * 0.30f
-            val cardHeightDp  = (cardWidthDp * aspectRatio).coerceAtMost(maxCardHDp).coerceAtLeast(60.dp)
-
-            // Animate: scale + fade in from origin rect
-            val scaleX = dstRect.width / shot.width
-            val scaleY = dstRect.height / shot.height
-            val originCx = if (dstRect.width > 0f) dstRect.left + (rect.left + rect.right) / 2f * scaleX else 0f
-            val originCy = if (dstRect.width > 0f) dstRect.top  + (rect.top + rect.bottom) / 2f * scaleY else 0f
-            val cardTargetCxDp = with(density) { screenWDp / 2 }
-            val cardTargetCyDp = with(density) { cardTopDp + cardHeightDp / 2 }
-
-            Box(
+            // Input pill
+            BottomInputPill(
                 modifier = Modifier
-                    .padding(start = sideMarginDp, end = sideMarginDp, top = cardTopDp)
-                    .fillMaxWidth()
-                    .height(cardHeightDp)
-                    .graphicsLayer {
-                        val s = 0.88f + 0.12f * animProgress
-                        this.alpha        = animProgress
-                        this.scaleX       = s
-                        this.scaleY       = s
-                        this.translationY = (1f - animProgress) * (-30f)
-                    }
-                    .shadow(8.dp, RoundedCornerShape(22.dp))
-                    .clip(RoundedCornerShape(22.dp))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(22.dp))
-                    // stop taps on card going to bg close
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    bitmap             = cropBmp,
-                    contentDescription = null,
-                    contentScale       = ContentScale.Crop,
-                    modifier           = Modifier.fillMaxSize(),
-                )
-            }
-
-            // Pet face — 72dp, overlapping top-right of card
-            Box(
-                modifier = Modifier
-                    .padding(end = sideMarginDp - 12.dp)
-                    .size(72.dp)
-                    .align(Alignment.TopEnd)
-                    .offset(y = cardTopDp - 8.dp)
-                    .graphicsLayer { alpha = animProgress },
-            ) {
-                when (petId) {
-                    "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
-                    "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
-                    "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
-                    else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
-                }
-            }
-
-            // ── Sheet ─────────────────────────────────────────────────────────
-            val cardBottomDp  = cardTopDp + cardHeightDp
-            val sheetTopDp    = cardBottomDp + 12.dp
-            val sheetBottomDp = screenHDp - 24.dp
-
-            Box(
-                modifier = Modifier
-                    .padding(start = 12.dp, end = 12.dp, bottom = 24.dp)
-                    .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .heightIn(min = 80.dp, max = (sheetBottomDp - sheetTopDp).coerceAtLeast(80.dp))
-                    .graphicsLayer {
-                        alpha        = animProgress
-                        translationY = (1f - animProgress) * 80f
-                    }
+                    .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
+                    .graphicsLayer { alpha = entranceProgress },
+            )
+
+            // Sheet
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 28.dp + 60.dp + 12.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = maxSheetH)
+                    .graphicsLayer { translationY = sheetTranslationY }
+                    .nestedScroll(nestedScrollConn)
                     .shadow(elevation = 28.dp, spotColor = Color.Black.copy(alpha = 0.30f), shape = RoundedCornerShape(28.dp))
                     .clip(RoundedCornerShape(28.dp))
                     .background(SheetBg)
-                    // stop taps on sheet going to bg close
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Grabber
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 9.dp)
-                            .size(width = 36.dp, height = 4.dp)
-                            .align(Alignment.CenterHorizontally)
-                            .background(GrabberColor, RoundedCornerShape(2.dp)),
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalDensity provides androidx.compose.ui.unit.Density(
+                        density   = density.density,
+                        fontScale = density.fontScale.coerceAtMost(1.15f),
                     )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Grabber
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .background(GrabberColor, RoundedCornerShape(2.dp)),
+                            )
+                        }
 
-                    // Scrollable text area
-                    val scrollState = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(scrollState)
-                            .padding(start = 22.dp, end = 22.dp, top = 17.dp, bottom = 8.dp),
-                    ) {
-                        SelectionContainer {
-                            Column {
-                                // Title (if split)
-                                if (titleText != null) {
+                        // Scrollable text
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .verticalScroll(scrollState)
+                                .padding(start = 22.dp, end = 22.dp, bottom = 8.dp),
+                        ) {
+                            SelectionContainer {
+                                Column {
+                                    if (showOriginal && hasOriginal) {
+                                        Text(
+                                            text       = response.original!!,
+                                            color      = SheetText,
+                                            fontSize   = 16.sp,
+                                            lineHeight  = 26.sp,
+                                        )
+                                    } else {
+                                        if (titleText != null) {
+                                            Text(
+                                                text       = titleText,
+                                                color      = SheetText,
+                                                fontSize   = 18.sp,
+                                                lineHeight  = 28.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = Nunito,
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                        }
+                                        Text(
+                                            text       = bodyText,
+                                            color      = SheetText,
+                                            fontSize   = 16.sp,
+                                            lineHeight  = 26.sp,
+                                            fontFamily = Nunito,
+                                        )
+                                        if (!response.meaning.isNullOrBlank()) {
+                                            Spacer(Modifier.height(12.dp))
+                                            Text(
+                                                text = buildAnnotatedString {
+                                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("What it means: ") }
+                                                    append(stripQuotes(response.meaning!!))
+                                                },
+                                                color      = SheetText,
+                                                fontSize   = 15.sp,
+                                                lineHeight  = 26.sp,
+                                                fontFamily = Nunito,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(14.dp))
                                     Text(
-                                        text       = titleText,
-                                        color      = SheetText,
-                                        fontSize   = 18.sp,
-                                        lineHeight  = 28.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text       = "Dozzie is AI and can make mistakes.",
+                                        color      = SheetCaption,
+                                        fontSize   = 13.sp,
                                         fontFamily = Nunito,
                                     )
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(16.dp))
                                 }
-                                // Body
-                                Text(
-                                    text       = bodyText,
-                                    color      = SheetText,
-                                    fontSize   = 16.sp,
-                                    lineHeight  = 26.sp,
-                                    fontFamily = Nunito,
-                                )
-                                // Meaning
-                                if (!response.meaning.isNullOrBlank()) {
-                                    Spacer(Modifier.height(12.dp))
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                                append("What it means: ")
-                                            }
-                                            append(response.meaning)
-                                        },
-                                        color      = SheetText,
-                                        fontSize   = 15.sp,
-                                        lineHeight  = 26.sp,
-                                        fontFamily = Nunito,
-                                    )
-                                }
-                                // Caption
-                                Spacer(Modifier.height(14.dp))
-                                Text(
-                                    text       = "Dozzie is AI and can make mistakes.",
-                                    color      = SheetCaption,
-                                    fontSize   = 13.sp,
-                                    fontFamily = Nunito,
-                                )
-                                Spacer(Modifier.height(8.dp))
                             }
                         }
-                    }
 
-                    // Icon row — pinned at bottom of sheet
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 22.dp, end = 22.dp, bottom = 14.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment     = Alignment.CenterVertically,
-                    ) {
-                        // Copy
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (copied) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication        = null,
-                                ) {
-                                    clipboard.setText(AnnotatedString(shareText))
-                                    copied = true
-                                    scope.launch { delay(2000L); copied = false }
-                                },
-                            contentAlignment = Alignment.Center,
+                        // Divider
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEEEAE5)))
+
+                        // Icon row
+                        Row(
+                            modifier              = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment     = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector        = Icons.Outlined.ContentCopy,
-                                contentDescription = if (copied) "Copied" else "Copy",
-                                tint               = IconStroke,
-                                modifier           = Modifier.size(22.dp),
-                            )
-                        }
-                        // Share
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication        = null,
+                            // Thumbs up
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(if (thumbsUpActive) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        thumbsUpActive = !thumbsUpActive
+                                        if (thumbsUpActive) {
+                                            thumbsDownActive = false
+                                            android.util.Log.d("Dozzie", "result_feedback: up")
+                                            Toast.makeText(context, "Thanks for the feedback", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector        = if (thumbsUpActive) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    contentDescription = "Helpful",
+                                    tint               = if (thumbsUpActive) OrangeBorder else IconStroke,
+                                    modifier           = Modifier.size(22.dp),
+                                )
+                            }
+                            // Thumbs down
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(if (thumbsDownActive) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        thumbsDownActive = !thumbsDownActive
+                                        if (thumbsDownActive) {
+                                            thumbsUpActive = false
+                                            android.util.Log.d("Dozzie", "result_feedback: down")
+                                            Toast.makeText(context, "Thanks for the feedback", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector        = if (thumbsDownActive) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                                    contentDescription = "Not helpful",
+                                    tint               = if (thumbsDownActive) OrangeBorder else IconStroke,
+                                    modifier           = Modifier.size(22.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            // Share
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(android.content.Intent.createChooser(intent, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = IconStroke, modifier = Modifier.size(22.dp))
+                            }
+                            // Copy
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        clipboard.setText(AnnotatedString(shareText))
+                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", tint = IconStroke, modifier = Modifier.size(22.dp))
+                            }
+                            // More
+                            if (hasOriginal) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                            showMoreMenu = true
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                    Icon(Icons.Outlined.MoreVert, contentDescription = "More", tint = IconStroke, modifier = Modifier.size(22.dp))
+                                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                        DropdownMenuItem(
+                                            text    = { Text(if (showOriginal) "Show translation" else "Show original", fontFamily = Nunito) },
+                                            onClick = { showOriginal = !showOriginal; showMoreMenu = false },
+                                        )
+                                        DropdownMenuItem(
+                                            text    = { Text("Copy original text", fontFamily = Nunito) },
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(response.original!!))
+                                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                                showMoreMenu = false
+                                            },
+                                        )
                                     }
-                                    context.startActivity(android.content.Intent.createChooser(intent, null))
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector        = Icons.Outlined.Share,
-                                contentDescription = "Share",
-                                tint               = IconStroke,
-                                modifier           = Modifier.size(22.dp),
-                            )
+                                }
+                            }
+                            // Speaker / TTS
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSpeaking) OrangeBorder.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                        if (!ttsReady) {
+                                            Toast.makeText(context, "Reading aloud isn't available on this phone", Toast.LENGTH_SHORT).show()
+                                        } else if (isSpeaking) {
+                                            tts?.stop(); isSpeakingState.value = false
+                                        } else {
+                                            tts?.language = java.util.Locale.ENGLISH
+                                            tts?.speak(englishText, TextToSpeech.QUEUE_FLUSH, null, "result_speak")
+                                            isSpeakingState.value = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector        = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = if (isSpeaking) "Stop" else "Read aloud",
+                                    tint               = if (isSpeaking) OrangeBorder else IconStroke,
+                                    modifier           = Modifier.size(22.dp),
+                                )
+                            }
                         }
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             }
         }
     }
+    // Back key: overlay window lacks FLAG_NOT_FOCUSABLE so key events arrive, but
+    // BackHandler needs an OnBackPressedDispatcherOwner which Service does not provide.
 }
 
 // ── Compose Previews ─────────────────────────────────────────────────────────
@@ -1306,10 +1537,11 @@ private fun makePreviewBitmap(w: Int, h: Int, color: Int): Bitmap {
     return bmp
 }
 
-private fun fakeResponse(english: String, meaning: String? = null) = AskResponse(
+private fun fakeResponse(english: String, meaning: String? = null, headline: String? = null) = AskResponse(
     original = null,
     english  = english,
     meaning  = meaning,
+    headline = headline,
     reply    = english,
     language = "Tamil",
 )
@@ -1318,11 +1550,8 @@ private fun fakeResponse(english: String, meaning: String? = null) = AskResponse
 @Composable
 private fun PreviewResultShort360() {
     val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
-    val crop = remember { makePreviewBitmap(300, 120, android.graphics.Color.LTGRAY) }
     ResultScreen(
         shot     = shot,
-        crop     = crop,
-        rect     = PixelRect(30, 200, 330, 320),
         response = fakeResponse("Hello from Tamil Nadu.", "A common greeting."),
         onClose  = {},
     )
@@ -1332,14 +1561,12 @@ private fun PreviewResultShort360() {
 @Composable
 private fun PreviewResultLong411() {
     val shot = remember { makePreviewBitmap(411, 891, android.graphics.Color.DKGRAY) }
-    val crop = remember { makePreviewBitmap(360, 200, android.graphics.Color.LTGRAY) }
     ResultScreen(
         shot     = shot,
-        crop     = crop,
-        rect     = PixelRect(25, 150, 385, 350),
         response = fakeResponse(
-            english = "This is the first headline line that acts as a title.\nAnd this is a much longer body paragraph that goes on for several lines to test scrolling behaviour on a small screen with large font scale applied. It keeps going to make sure the sheet scrolls correctly and the icon row stays pinned at the bottom of the sheet.",
-            meaning = "This phrase is commonly used in Tamil Nadu to express a formal welcome or acknowledge someone's presence in a gathering.",
+            english  = "Long body paragraph that goes on for several lines to test scrolling behaviour on a small screen with large font scale. It keeps going to make sure the sheet scrolls correctly and the icon row stays pinned at the bottom.",
+            meaning  = "This phrase is commonly used in Tamil Nadu to express a formal welcome or acknowledge someone's presence in a gathering.",
+            headline = "A Formal Welcome",
         ),
         onClose  = {},
     )
@@ -1349,12 +1576,23 @@ private fun PreviewResultLong411() {
 @Composable
 private fun PreviewResultShort360Large() {
     val shot = remember { makePreviewBitmap(360, 800, android.graphics.Color.DKGRAY) }
-    val crop = remember { makePreviewBitmap(300, 300, android.graphics.Color.LTGRAY) }
     ResultScreen(
         shot     = shot,
-        crop     = crop,
-        rect     = PixelRect(30, 200, 330, 500),
         response = fakeResponse("Short text.", null),
+        onClose  = {},
+    )
+}
+
+@Preview(name = "Result 411dp scale1.0 headline", widthDp = 411, heightDp = 891, fontScale = 1.0f)
+@Composable
+private fun PreviewResultHeadline411() {
+    val shot = remember { makePreviewBitmap(411, 891, android.graphics.Color.DKGRAY) }
+    ResultScreen(
+        shot     = shot,
+        response = fakeResponse(
+            english  = "Welcome to Tamil Nadu!\nThis beautiful state in southern India is known for its rich culture and temple architecture.",
+            headline = "Welcome to Tamil Nadu!",
+        ),
         onClose  = {},
     )
 }
@@ -1397,12 +1635,22 @@ internal fun AskErrorScreen(
     }
 
     Box(
-        modifier         = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
-        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
     ) {
+        // Minimize button top-right
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 20.dp),
+        ) {
+            MinimizeButton(onClick = onClose)
+        }
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
+                .align(Alignment.Center)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 32.dp),
         ) {

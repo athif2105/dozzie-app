@@ -16,6 +16,7 @@ data class AskResponse(
     @SerializedName("original") val original: String?,
     @SerializedName("english")  val english:  String?,
     @SerializedName("meaning")  val meaning:  String?,
+    @SerializedName("headline") val headline: String? = null,
     @SerializedName("reply")    val reply:    String,
     @SerializedName("language") val language: String? = null,
 )
