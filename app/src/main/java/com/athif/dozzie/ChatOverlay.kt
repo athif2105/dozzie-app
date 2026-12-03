@@ -535,16 +535,24 @@ internal fun DozzieChatOverlay(
                 onCancel     = onCircleClose,
                 onCircleDone = onCircleDone,
             )
-            is CircleState.Cropped  -> CroppedPreviewScreen(
-                crop          = cs.crop,
-                onTranslate   = onAskConfirm,
-                onRedraw      = onCircleRedraw,
-                onClose       = onCircleClose,
+            is CircleState.Cropped  -> {
+                // Should not be reached (onCircleDone skips directly to Asking),
+                // but fall back gracefully by auto-confirming.
+                androidx.compose.runtime.LaunchedEffect(cs) { onAskConfirm() }
+            }
+            is CircleState.Asking   -> TranslateOverlay(
+                shot     = cs.shot,
+                rect     = cs.rect,
+                response = null,
+                onCancel = onAskCancel,
+                onClose  = onCircleClose,
             )
-            is CircleState.Asking   -> AskLoadingScreen(onCancel = onAskCancel)
-            is CircleState.Result   -> ResultCard(
-                response  = cs.response,
-                onClose   = onCircleClose,
+            is CircleState.Result   -> TranslateOverlay(
+                shot     = cs.shot,
+                rect     = cs.rect,
+                response = cs.response,
+                onCancel = onCircleClose,
+                onClose  = onCircleClose,
             )
             is CircleState.Failed   -> AskErrorScreen(
                 kind      = cs.kind,

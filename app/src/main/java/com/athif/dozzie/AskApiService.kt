@@ -17,6 +17,7 @@ data class AskResponse(
     @SerializedName("english")  val english:  String?,
     @SerializedName("meaning")  val meaning:  String?,
     @SerializedName("reply")    val reply:    String,
+    @SerializedName("language") val language: String? = null,
 )
 
 data class HistoryMessage(

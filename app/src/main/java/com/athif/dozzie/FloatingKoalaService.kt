@@ -90,10 +90,10 @@ import kotlin.coroutines.resume
 sealed class CircleState {
     object Idle : CircleState()
     data class Selecting(val shot: android.graphics.Bitmap) : CircleState()
-    data class Cropped(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap) : CircleState()
-    data class Asking(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap) : CircleState()
-    data class Result(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val response: AskResponse) : CircleState()
-    data class Failed(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val kind: AskFailureKind) : CircleState()
+    data class Cropped(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect) : CircleState()
+    data class Asking(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect) : CircleState()
+    data class Result(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect, val response: AskResponse) : CircleState()
+    data class Failed(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect, val kind: AskFailureKind) : CircleState()
 }
 
 class FloatingKoalaService : Service() {
@@ -591,7 +591,6 @@ class FloatingKoalaService : Service() {
     private fun onCircleDone(rect: PixelRect) {
         val shot = (circleState as? CircleState.Selecting)?.shot ?: return
         android.util.Log.d("DozzieCircle", "[onCircleDone] thread=${Thread.currentThread().name} shot=${shot.width}x${shot.height}")
-        // Bitmap.createBitmap is CPU-bound on a full-screen image; run off Main.
         serviceScope.launch {
             val t0 = android.os.SystemClock.elapsedRealtime()
             val crop = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -599,21 +598,22 @@ class FloatingKoalaService : Service() {
             }
             android.util.Log.d("DozzieCircle",
                 "[createBitmap done] thread=${Thread.currentThread().name} crop=${crop.width}x${crop.height} dt=${android.os.SystemClock.elapsedRealtime() - t0}ms")
-            // Guard: if cancel fired while we were cropping, shot has been recycled — drop the result
             if ((circleState as? CircleState.Selecting)?.shot !== shot) {
                 android.util.Log.d("DozzieCircle", "[onCircleDone] state changed during crop; discarding")
                 if (crop !== shot) crop.recycle()
                 return@launch
             }
-            circleState = CircleState.Cropped(shot, crop)
-            android.util.Log.d("DozzieCircle", "[state=Cropped] thread=${Thread.currentThread().name}")
+            // Skip Cropped/confirm step — go straight to Asking.
+            startAsk(shot, crop, rect)
         }
     }
 
     private fun onCircleRedraw() {
         askJob?.cancel(); askJob = null
-        val (shot, crop) = when (val cs = circleState) {
+        val cs = circleState
+        val (shot, crop) = when (cs) {
             is CircleState.Cropped -> Pair(cs.shot, cs.crop)
+            is CircleState.Asking  -> Pair(cs.shot, cs.crop)
             is CircleState.Failed  -> Pair(cs.shot, cs.crop)
             else                   -> return
         }
@@ -625,32 +625,32 @@ class FloatingKoalaService : Service() {
 
     private fun onAskConfirm() {
         val cs = circleState as? CircleState.Cropped ?: return
-        startAsk(cs.shot, cs.crop)
+        startAsk(cs.shot, cs.crop, cs.rect)
     }
 
     private fun onAskCancel() {
         askJob?.cancel(); askJob = null
-        val cs = circleState as? CircleState.Asking ?: return
-        circleState = CircleState.Cropped(cs.shot, cs.crop)
+        // Cancel goes back to Idle (close the overlay entirely).
+        onCircleClose()
     }
 
     private fun onRetry() {
         val cs = circleState as? CircleState.Failed ?: return
-        startAsk(cs.shot, cs.crop)
+        startAsk(cs.shot, cs.crop, cs.rect)
     }
 
-    private fun startAsk(shot: android.graphics.Bitmap, crop: android.graphics.Bitmap) {
-        circleState = CircleState.Asking(shot, crop)
+    private fun startAsk(shot: android.graphics.Bitmap, crop: android.graphics.Bitmap, rect: PixelRect) {
+        circleState = CircleState.Asking(shot, crop, rect)
         askJob = serviceScope.launch {
             when (val outcome = askRepository.ask(crop)) {
-                is AskOutcome.Success            -> circleState = CircleState.Result(shot, crop, outcome.response)
+                is AskOutcome.Success            -> circleState = CircleState.Result(shot, crop, rect, outcome.response)
                 is AskOutcome.Failure.SessionExpired -> {
                     onCircleClose()
                     SessionManager.notifySessionExpired()
                 }
-                is AskOutcome.Failure.RateLimited    -> circleState = CircleState.Failed(shot, crop, AskFailureKind.RateLimited)
-                is AskOutcome.Failure.NoNetwork      -> circleState = CircleState.Failed(shot, crop, AskFailureKind.NoNetwork)
-                is AskOutcome.Failure.UpstreamError  -> circleState = CircleState.Failed(shot, crop, AskFailureKind.UpstreamError)
+                is AskOutcome.Failure.RateLimited    -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.RateLimited)
+                is AskOutcome.Failure.NoNetwork      -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.NoNetwork)
+                is AskOutcome.Failure.UpstreamError  -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.UpstreamError)
             }
         }
     }

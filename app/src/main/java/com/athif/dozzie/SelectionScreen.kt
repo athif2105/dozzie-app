@@ -8,11 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -24,12 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,13 +53,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -475,165 +485,391 @@ internal fun CroppedPreviewScreen(
     }
 }
 
-// ── AskLoadingScreen ──────────────────────────────────────────────────────────
+// ── TranslateOverlay (Phase 1 = Asking, Phase 2 = Result) ────────────────────
+//
+// Shows the frozen screenshot full-screen. The circled region gets an orange
+// border. While /ask is running (phase=Asking) the border pulses and a chip
+// says "Reading the text". When the result arrives the scan-line reveal plays
+// and the opaque panel fades in with the English text word-by-word.
 
+private val OrangeBorder = Color(0xFFE8714A)
+private val OrangeScan   = Color(0xFFFFB08F)
+private val PanelBg      = Color(0xFF0D0D0D)
+private val BottomBarBg  = Color(0xFF1C1C1C)
+
+/**
+ * Shared overlay used for both [CircleState.Asking] and [CircleState.Result].
+ *
+ * @param shot     Full-screen frozen bitmap.
+ * @param rect     Bitmap-pixel rect of the circled region.
+ * @param response Non-null in Phase 2 (Result); null in Phase 1 (Asking).
+ * @param onCancel Called when the user taps Cancel (Phase 1 only) or Back.
+ * @param onClose  Called when the user taps Close (Phase 2) or Back.
+ */
 @Composable
-internal fun AskLoadingScreen(onCancel: () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "spin")
-    val angle by transition.animateFloat(
-        initialValue  = 0f,
-        targetValue   = 360f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label         = "spin",
-    )
-
-    // After 15 s, show a friendly cold-start explanation.
-    var showWakeUpMessage by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(15_000L)
-        showWakeUpMessage = true
-    }
-
-    val bodyText = if (showWakeUpMessage) {
-        "Dozzie is waking up the server — this can take up to a minute. Hang tight! 🐾"
-    } else {
-        "Dozzie is reading…"
-    }
-
-    Box(
-        modifier         = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 32.dp),
-        ) {
-            Text(
-                text     = "🐾",
-                fontSize = 40.sp,
-                modifier = Modifier.rotate(angle),
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text       = bodyText,
-                color      = Color.White,
-                fontSize   = 16.sp,
-                fontFamily = Nunito,
-                textAlign  = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White.copy(alpha = 0.18f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication        = null,
-                        onClick           = onCancel,
-                    )
-                    .padding(horizontal = 28.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    text       = "Cancel",
-                    color      = Color.White,
-                    fontSize   = 15.sp,
-                    fontFamily = Fredoka,
-                )
-            }
-        }
-    }
-}
-
-// ── ResultCard ────────────────────────────────────────────────────────────────
-
-@Composable
-internal fun ResultCard(
-    response: AskResponse,
+internal fun TranslateOverlay(
+    shot:     Bitmap,
+    rect:     PixelRect,
+    response: AskResponse?,
+    onCancel: () -> Unit,
     onClose:  () -> Unit,
 ) {
-    @Suppress("DEPRECATION") val clipboardManager = LocalClipboardManager.current
-    val scrollState      = rememberScrollState()
+    val density  = LocalDensity.current
+    val context  = LocalContext.current
+    val view     = LocalView.current
+
+    // Check whether system animations are disabled.
+    val animScale = remember {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    }
+    val animEnabled = animScale > 0f
+
+    // ── dstRect: maps bitmap px → view px ────────────────────────────────────
+    var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
+    val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
+
+    // ── Status chip state ─────────────────────────────────────────────────────
+    var chipText by remember { mutableStateOf("Reading the text") }
+    val isAsking = response == null
+    androidx.compose.runtime.LaunchedEffect(isAsking) {
+        if (isAsking) {
+            chipText = "Reading the text"
+            kotlinx.coroutines.delay(8_000L)
+            if (isAsking) chipText = "Still reading, long text…"
+            kotlinx.coroutines.delay(7_000L)
+            if (isAsking) chipText = "Dozzie is waking up the server…"
+        } else {
+            val lang = response?.language
+            chipText = if (!lang.isNullOrBlank()) "$lang → English" else "Translated"
+        }
+    }
+
+    // ── Pulse animation (Phase 1 only) ────────────────────────────────────────
+    val pulseTransition = rememberInfiniteTransition(label = "pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue  = 1.00f,
+        targetValue   = 1.012f,
+        animationSpec = infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse),
+        label         = "pulseScale",
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue  = 0.85f,
+        targetValue   = 1.00f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label         = "pulseAlpha",
+    )
+
+    // ── Scan-line reveal (Phase 2) ────────────────────────────────────────────
+    var revealProgress by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
+    var buttonsAlpha   by remember { mutableStateOf(if (animEnabled) 0f else 1f) }
+    var copied         by remember { mutableStateOf(false) }
+
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    val displayText = response?.let { r -> r.english?.takeIf { it.isNotBlank() } ?: r.reply } ?: ""
+
+    androidx.compose.runtime.LaunchedEffect(response) {
+        if (response != null && animEnabled) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val duration = 1500L
+            while (true) {
+                val elapsed = android.os.SystemClock.elapsedRealtime() - start
+                revealProgress = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
+                if (revealProgress >= 1f) break
+                kotlinx.coroutines.delay(16L)
+            }
+            revealProgress = 1f
+            // Fade in buttons after sweep
+            val btnStart = android.os.SystemClock.elapsedRealtime()
+            val btnDuration = 300L
+            while (true) {
+                val elapsed = android.os.SystemClock.elapsedRealtime() - btnStart
+                buttonsAlpha = (elapsed.toFloat() / btnDuration).coerceIn(0f, 1f)
+                if (buttonsAlpha >= 1f) break
+                kotlinx.coroutines.delay(16L)
+            }
+            buttonsAlpha = 1f
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.Center,
+            .background(Color.Black)
     ) {
-        Column(
+        // ── Layer 1: frozen screenshot + dim outside region ───────────────────
+        androidx.compose.foundation.Canvas(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFFFCF8F5))
-                .padding(24.dp),
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    val origin = IntArray(2)
+                    view.getLocationOnScreen(origin)
+                    val wm = context.getSystemService(WindowManager::class.java)
+                    val displayBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        wm.maximumWindowMetrics.bounds
+                    } else {
+                        val dm = android.util.DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        wm.defaultDisplay.getRealMetrics(dm)
+                        android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels)
+                    }
+                    dstRect = computeDstRect(
+                        viewWidth     = it.size.width,
+                        viewHeight    = it.size.height,
+                        bitmapWidth   = shot.width,
+                        bitmapHeight  = shot.height,
+                        windowOriginX = origin[0],
+                        windowOriginY = origin[1],
+                        displayWidth  = displayBounds.width(),
+                        displayHeight = displayBounds.height(),
+                    )
+                },
+        ) {
+            if (dstRect.width > 0f) {
+                drawImage(
+                    image     = shotImageBitmap,
+                    dstOffset = IntOffset(dstRect.left.roundToInt(), dstRect.top.roundToInt()),
+                    dstSize   = IntSize(dstRect.width.roundToInt(), dstRect.height.roundToInt()),
+                )
+                // 35% dim over the whole screenshot
+                drawRect(Color.Black.copy(alpha = 0.35f))
+            }
+        }
+
+        // ── Layer 2: region border + scan line + panel (drawn in Canvas) ──────
+        if (dstRect.width > 0f) {
+            val regionBorderDp  = 2.dp
+            val panelPaddingDp  = 6.dp
+            val borderRadiusDp  = 20.dp
+            val scanLineDp      = 3.dp
+
+            // Map PixelRect → view coords via dstRect
+            val scaleX = dstRect.width  / shot.width
+            val scaleY = dstRect.height / shot.height
+            val viewLeft   = dstRect.left + rect.left   * scaleX
+            val viewTop    = dstRect.top  + rect.top    * scaleY
+            val viewRight  = dstRect.left + rect.right  * scaleX
+            val viewBottom = dstRect.top  + rect.bottom * scaleY
+
+            val borderWidthPx = with(density) { regionBorderDp.toPx() }
+            val panelPadPx    = with(density) { panelPaddingDp.toPx() }
+            val cornerPx      = with(density) { borderRadiusDp.toPx() }
+            val scanWidthPx   = with(density) { scanLineDp.toPx() }
+
+            val panelLeft   = viewLeft   - panelPadPx
+            val panelTop    = viewTop    - panelPadPx
+            val panelRight  = viewRight  + panelPadPx
+            val panelBottom = viewBottom + panelPadPx
+
+            val borderColor = if (isAsking) OrangeBorder.copy(alpha = pulseAlpha) else OrangeBorder
+            val borderScale = if (isAsking && animEnabled) pulseScale else 1f
+
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = (panelLeft + panelRight) / 2f
+                val cy = (panelTop  + panelBottom) / 2f
+                val halfW = (panelRight  - panelLeft) / 2f * borderScale
+                val halfH = (panelBottom - panelTop)  / 2f * borderScale
+                val bLeft   = cx - halfW
+                val bTop    = cy - halfH
+                val bRight  = cx + halfW
+                val bBottom = cy + halfH
+
+                // Orange border around region
+                drawRoundRect(
+                    color        = borderColor,
+                    topLeft      = Offset(bLeft, bTop),
+                    size         = Size(bRight - bLeft, bBottom - bTop),
+                    cornerRadius = CornerRadius(cornerPx),
+                    style        = Stroke(width = borderWidthPx),
+                )
+
+                if (response != null) {
+                    val panelH = panelBottom - panelTop
+                    val clipH  = panelH * revealProgress
+
+                    // Opaque panel — clipped top to bottom by revealProgress
+                    clipRect(
+                        left   = panelLeft,
+                        top    = panelTop,
+                        right  = panelRight,
+                        bottom = panelTop + clipH,
+                    ) {
+                        drawRoundRect(
+                            color        = PanelBg,
+                            topLeft      = Offset(panelLeft, panelTop),
+                            size         = Size(panelRight - panelLeft, panelH),
+                            cornerRadius = CornerRadius(cornerPx),
+                        )
+                    }
+
+                    // Scan line
+                    if (revealProgress < 1f && animEnabled) {
+                        val scanY = panelTop + clipH
+                        drawLine(
+                            color       = OrangeScan,
+                            start       = Offset(panelLeft,  scanY),
+                            end         = Offset(panelRight, scanY),
+                            strokeWidth = scanWidthPx,
+                        )
+                    }
+                }
+            }
+
+            // ── Layer 3: panel text (uses Compose text, slides up per word) ───
+            if (response != null && dstRect.width > 0f) {
+                val panelWidthDp  = with(density) { (panelRight - panelLeft).toDp() }
+                val panelHeightDp = with(density) { (panelBottom - panelTop).toDp() }
+                val textPadDp     = 12.dp
+
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset(
+                            x = with(density) { panelLeft.toDp() },
+                            y = with(density) { panelTop.toDp() },
+                        )
+                        .size(width = panelWidthDp, height = panelHeightDp)
+                        .clipToBounds(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val scrollState = rememberScrollState()
+                    val scrollMod = if (revealProgress >= 1f) Modifier.verticalScroll(scrollState)
+                                    else Modifier
+
+                    Box(
+                        modifier = Modifier
+                            .padding(textPadDp)
+                            .then(scrollMod),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text       = displayText,
+                            color      = Color.White.copy(
+                                alpha  = revealProgress.coerceIn(0f, 1f),
+                            ),
+                            fontSize   = 14.sp,
+                            fontFamily = Nunito,
+                            textAlign  = TextAlign.Center,
+                            modifier   = Modifier.graphicsLayer {
+                                translationY = (1f - revealProgress.coerceIn(0f, 1f)) * 24f
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── Layer 4: bottom bar ───────────────────────────────────────────────
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(scrollState),
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(BottomBarBg)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (!response.original.isNullOrBlank()) {
-                    SectionLabel("Original")
-                    SectionBody(response.original)
-                    Spacer(Modifier.height(16.dp))
-                }
-                if (!response.english.isNullOrBlank()) {
-                    SectionLabel("English")
-                    SectionBody(response.english)
-                    Spacer(Modifier.height(16.dp))
-                }
-                if (!response.meaning.isNullOrBlank()) {
-                    SectionLabel("What it means")
-                    SectionBody(response.meaning)
-                    Spacer(Modifier.height(16.dp))
-                }
-                if (response.original.isNullOrBlank() &&
-                    response.english.isNullOrBlank() &&
-                    response.meaning.isNullOrBlank()
+                // Status chip
+                Box(
+                    modifier = Modifier
+                        .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
-                    SectionBody(response.reply)
-                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text       = chipText,
+                        color      = Color.White,
+                        fontSize   = 13.sp,
+                        fontFamily = Nunito,
+                        textAlign  = TextAlign.Center,
+                    )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row {
-                if (!response.english.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                // Buttons row — always laid out to fix bar height; hidden in Phase 1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    // Copy button
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50.dp))
-                            .background(KoalaPeach)
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(OrangeBorder.copy(alpha = buttonsAlpha))
+                            .then(
+                                if (buttonsAlpha > 0f) Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) {
+                                    if (displayText.isNotBlank()) {
+                                        clipboard.setText(AnnotatedString(displayText))
+                                        copied = true
+                                    }
+                                } else Modifier
+                            )
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text       = if (copied) "Copied" else "Copy",
+                            color      = Color(0xFF1A0A00).copy(alpha = buttonsAlpha),
+                            fontSize   = 15.sp,
+                            fontFamily = Fredoka,
+                        )
+                    }
+                    // Close button
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.White.copy(alpha = 0.18f * buttonsAlpha))
+                            .then(
+                                if (buttonsAlpha > 0f) Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                    onClick           = onClose,
+                                ) else Modifier
+                            )
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text       = "Close",
+                            color      = Color.White.copy(alpha = buttonsAlpha),
+                            fontSize   = 15.sp,
+                            fontFamily = Fredoka,
+                        )
+                    }
+                }
+                // Phase 1: Cancel replaces the two buttons
+                if (isAsking) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication        = null,
-                                onClick           = { clipboardManager.setText(AnnotatedString(response.english ?: "")) },
+                                onClick           = onCancel,
                             )
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Copy", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
+                        Text("Cancel", color = Color.White, fontSize = 15.sp, fontFamily = Fredoka)
                     }
-                    Spacer(Modifier.width(12.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(Color(0xFFECE8E3))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication        = null,
-                            onClick           = onClose,
-                        )
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                ) {
-                    Text("Close", color = Color(0xFF4A4040), fontSize = 15.sp, fontFamily = Fredoka)
                 }
             }
         }
     }
 }
 
+// Keep these for the error screen (they are still used by AskErrorScreen below).
 @Composable
 private fun SectionLabel(text: String) {
     Text(
