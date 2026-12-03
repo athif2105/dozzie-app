@@ -37,8 +37,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -511,11 +514,13 @@ internal fun CroppedPreviewScreen(
 // says "Reading the text". When the result arrives the scan-line reveal plays
 // and the opaque panel fades in with the English text word-by-word.
 
-private val OrangeBorder = Color(0xFFE8714A)
-private val OrangeScan   = Color(0xFFFFB08F)
-private val PanelBg      = Color(0xFFFFFFFF)
-private val PanelText    = Color(0xFF111111)
-private val BottomBarBg  = Color(0xFF1C1C1C)
+private val OrangeBorder  = Color(0xFFE8714A)
+private val OrangeScan    = Color(0xFFFFB08F)
+private val PanelBg       = Color(0xFF0D0D0D)
+private val PanelText     = Color(0xFFFFFFFF)
+private val BottomBarBg   = Color(0xFF1C1C1C)   // kept for reference; bars now use glass
+private val GlassDark     = Color(0xFF111111)
+private val GlassSecondary = Color(0xFF555555)
 
 /**
  * Shared overlay used for both [CircleState.Asking] and [CircleState.Result].
@@ -552,6 +557,27 @@ internal fun TranslateOverlay(
     // ── dstRect: maps bitmap px → view px ────────────────────────────────────
     var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
     val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
+
+    // ── Blurred strip for glass bar background ────────────────────────────────
+    // Crop bottom 30% of shot → downscale 1/8 → upscale (cheap box-blur proxy).
+    // Runs once per shot after dstRect is known; fallback to null → solid white.
+    var barBlurBitmap by remember(shot) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(shot, dstRect) {
+        if (dstRect.width <= 0f || barBlurBitmap != null) return@LaunchedEffect
+        barBlurBitmap = withContext(Dispatchers.Default) {
+            try {
+                val cropTop = (shot.height * 0.70f).toInt().coerceAtMost(shot.height - 2)
+                val cropH   = (shot.height - cropTop).coerceAtLeast(1)
+                val strip   = android.graphics.Bitmap.createBitmap(shot, 0, cropTop, shot.width, cropH)
+                val sw = strip.width; val sh = strip.height
+                val small   = android.graphics.Bitmap.createScaledBitmap(strip, (sw / 8).coerceAtLeast(1), (sh / 8).coerceAtLeast(1), true)
+                strip.recycle()
+                val blurred = android.graphics.Bitmap.createScaledBitmap(small, sw, sh, true)
+                small.recycle()
+                blurred.asImageBitmap()
+            } catch (_: Exception) { null }
+        }
+    }
 
     // ── Status text state ─────────────────────────────────────────────────────
     val isAsking = response == null
@@ -919,8 +945,18 @@ internal fun TranslateOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(BottomBarBg)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .drawBehind {
+                        barBlurBitmap?.let { bmp ->
+                            drawImage(bmp,
+                                dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                dstSize   = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                            )
+                        }
+                        drawRect(if (barBlurBitmap != null) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f))
+                        drawLine(Color.White.copy(alpha = 0.80f), androidx.compose.ui.geometry.Offset(0f, 1f), androidx.compose.ui.geometry.Offset(size.width, 1f), strokeWidth = 2f)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Chip row: status chip + optional English/Original switch
@@ -932,12 +968,12 @@ internal fun TranslateOverlay(
                     Box(
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50.dp))
+                            .background(Color.Black.copy(alpha = 0.08f), RoundedCornerShape(50.dp))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text       = chipText,
-                            color      = Color.White,
+                            color      = GlassDark,
                             fontSize   = 13.sp,
                             fontFamily = Nunito,
                             textAlign  = TextAlign.Center,
@@ -950,7 +986,7 @@ internal fun TranslateOverlay(
                         // Segmented pill switch
                         Row(
                             modifier = Modifier
-                                .background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(50.dp))
+                                .background(Color.Black.copy(alpha = 0.08f), RoundedCornerShape(50.dp))
                                 .padding(2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -971,7 +1007,7 @@ internal fun TranslateOverlay(
                                 ) {
                                     Text(
                                         text       = label,
-                                        color      = if (selected) Color(0xFF1A0A00) else Color.White.copy(alpha = 0.70f),
+                                        color      = if (selected) GlassDark else GlassSecondary,
                                         fontSize   = 12.sp,
                                         fontFamily = Fredoka,
                                         maxLines   = 1,
@@ -981,8 +1017,8 @@ internal fun TranslateOverlay(
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                // Buttons row — always laid out to fix bar height; hidden in Phase 1
+                Spacer(Modifier.height(8.dp))
+                // Buttons row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
@@ -1004,12 +1040,12 @@ internal fun TranslateOverlay(
                                     }
                                 } else Modifier
                             )
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text       = if (copied) "Copied" else "Copy",
-                            color      = Color(0xFF1A0A00).copy(alpha = buttonsAlpha),
+                            color      = GlassDark.copy(alpha = buttonsAlpha),
                             fontSize   = 15.sp,
                             fontFamily = Fredoka,
                         )
@@ -1019,7 +1055,7 @@ internal fun TranslateOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Color.White.copy(alpha = 0.18f * buttonsAlpha))
+                            .background(Color.Black.copy(alpha = 0.10f * buttonsAlpha))
                             .then(
                                 if (buttonsAlpha > 0f) Modifier.clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -1027,18 +1063,17 @@ internal fun TranslateOverlay(
                                     onClick           = onClose,
                                 ) else Modifier
                             )
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text       = "Close",
-                            color      = Color.White.copy(alpha = buttonsAlpha),
+                            color      = GlassDark.copy(alpha = buttonsAlpha),
                             fontSize   = 15.sp,
                             fontFamily = Fredoka,
                         )
                     }
                 }
-                // intentional empty — Phase 1 bar is rendered separately below
             }
             // ── Phase 1: reading bar (completely separate layout) ─────────────
             if (isAsking) {
@@ -1046,10 +1081,17 @@ internal fun TranslateOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(
-                            BottomBarBg,
-                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                        ),
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .drawBehind {
+                            barBlurBitmap?.let { bmp ->
+                                drawImage(bmp,
+                                    dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                    dstSize   = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                                )
+                            }
+                            drawRect(if (barBlurBitmap != null) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.94f))
+                            drawLine(Color.White.copy(alpha = 0.80f), androidx.compose.ui.geometry.Offset(0f, 1f), androidx.compose.ui.geometry.Offset(size.width, 1f), strokeWidth = 2f)
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // Thin indeterminate progress line along top edge
@@ -1057,7 +1099,7 @@ internal fun TranslateOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp)
-                            .background(Color.White.copy(alpha = 0.08f)),
+                            .background(Color.Black.copy(alpha = 0.10f)),
                     ) {
                         if (animEnabled) {
                             // Sliding 35%-wide orange segment
@@ -1083,7 +1125,7 @@ internal fun TranslateOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // Pet icon — bobs up and down 3dp, no background
@@ -1108,7 +1150,7 @@ internal fun TranslateOverlay(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text       = chipText,
-                                    color      = Color.White,
+                                    color      = GlassDark,
                                     fontSize   = 14.sp,
                                     fontFamily = Nunito,
                                     maxLines   = 1,
@@ -1123,7 +1165,7 @@ internal fun TranslateOverlay(
                                         }
                                         Text(
                                             text     = ".",
-                                            color    = Color.White.copy(alpha = dotAlpha),
+                                            color    = GlassDark.copy(alpha = dotAlpha),
                                             fontSize = 14.sp,
                                         )
                                     }
@@ -1132,7 +1174,7 @@ internal fun TranslateOverlay(
                             // Line 2: hint text
                             Text(
                                 text       = hintText,
-                                color      = Color(0xFF9A9A9A),
+                                color      = GlassSecondary,
                                 fontSize   = 12.sp,
                                 fontFamily = Nunito,
                                 maxLines   = 2,
@@ -1144,10 +1186,10 @@ internal fun TranslateOverlay(
                     // Cancel pill — low emphasis
                     Box(
                         modifier = Modifier
-                            .padding(bottom = 14.dp, top = 10.dp)
+                            .padding(bottom = 12.dp, top = 8.dp)
                             .border(
                                 width  = 0.5.dp,
-                                color  = Color.White.copy(alpha = 0.25f),
+                                color  = Color.Black.copy(alpha = 0.30f),
                                 shape  = RoundedCornerShape(20.dp),
                             )
                             .clickable(
@@ -1155,12 +1197,12 @@ internal fun TranslateOverlay(
                                 indication        = null,
                                 onClick           = onCancel,
                             )
-                            .padding(horizontal = 28.dp, vertical = 8.dp),
+                            .padding(horizontal = 28.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text       = "Cancel",
-                            color      = Color.White.copy(alpha = 0.65f),
+                            color      = GlassDark.copy(alpha = 0.65f),
                             fontSize   = 13.sp,
                             fontFamily = Fredoka,
                         )
