@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -5,7 +6,18 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env")
 
     # PostgreSQL connection string — set in .env
+    # Render supplies postgres:// or postgresql://; SQLAlchemy with psycopg2 needs
+    # postgresql+psycopg2://, so we normalise the scheme on the way in.
     DATABASE_URL: str
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalise_db_url(cls, v: str) -> str:
+        if v.startswith("postgres://"):
+            return "postgresql+psycopg2://" + v[len("postgres://"):]
+        if v.startswith("postgresql://") and "+psycopg" not in v:
+            return "postgresql+psycopg2://" + v[len("postgresql://"):]
+        return v
 
     # Secret for signing Dozzie access tokens — set in .env
     JWT_SECRET: str

@@ -1,0 +1,34 @@
+databases:
+  - name: dozzie-db
+    plan: free
+    databaseName: dozzie
+    user: dozzie
+
+services:
+  - type: web
+    name: dozzie-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dozzie-db
+          property: connectionString
+      - key: JWT_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ILMU_API_KEY
+        sync: false
+      - key: ILMU_BASE_URL
+        sync: false
+      - key: DEBUG_SAVE_IMAGES
+        value: "false"
+      - key: ILMU_REASONING_EFFORT
+        value: "low"
+      - key: PYTHON_VERSION
+        value: "3.13.7"
