@@ -173,6 +173,7 @@ internal fun DozzieChatOverlay(
     onCircleClose: () -> Unit = {},
     onAskConfirm: () -> Unit = {},
     onAskCancel: () -> Unit = {},
+    onMinimize: () -> Unit = {},
     onRetry: () -> Unit = {},
     captureNotice: String? = null,
 ) {
@@ -540,23 +541,27 @@ internal fun DozzieChatOverlay(
                 // but fall back gracefully by auto-confirming.
                 androidx.compose.runtime.LaunchedEffect(cs) { onAskConfirm() }
             }
-            is CircleState.Asking   -> TranslateOverlay(
-                shot     = cs.shot,
-                rect     = cs.rect,
-                petId    = petId,
-                onCancel = onAskCancel,
+            is CircleState.Asking   -> if (!cs.minimized) TranslateOverlay(
+                shot       = cs.shot,
+                rect       = cs.rect,
+                petId      = petId,
+                startedAtMs = cs.startedAtMs,
+                onCancel   = onAskCancel,
+                onMinimize = onMinimize,
             )
-            is CircleState.Result   -> ResultScreen(
-                shot     = cs.shot,
-                response = cs.response,
-                onClose  = onCircleClose,
+            is CircleState.Result   -> if (!cs.minimized) ResultScreen(
+                shot       = cs.shot,
+                response   = cs.response,
+                onClose    = onCircleClose,
+                onMinimize = onMinimize,
             )
-            is CircleState.Failed   -> AskErrorScreen(
-                shot      = cs.shot,
-                kind      = cs.kind,
-                onRetry   = onRetry,
-                onRedraw  = onCircleRedraw,
-                onClose   = onCircleClose,
+            is CircleState.Failed   -> if (!cs.minimized) AskErrorScreen(
+                shot       = cs.shot,
+                kind       = cs.kind,
+                onRetry    = onRetry,
+                onRedraw   = onCircleRedraw,
+                onClose    = onCircleClose,
+                onMinimize = onMinimize,
             )
         }
     }

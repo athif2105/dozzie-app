@@ -91,9 +91,21 @@ sealed class CircleState {
     object Idle : CircleState()
     data class Selecting(val shot: android.graphics.Bitmap) : CircleState()
     data class Cropped(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect) : CircleState()
-    data class Asking(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect) : CircleState()
-    data class Result(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect, val response: AskResponse) : CircleState()
-    data class Failed(val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect, val kind: AskFailureKind) : CircleState()
+    data class Asking(
+        val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect,
+        val minimized: Boolean = false,
+        val startedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ) : CircleState()
+    data class Result(
+        val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect,
+        val response: AskResponse,
+        val minimized: Boolean = false,
+    ) : CircleState()
+    data class Failed(
+        val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect,
+        val kind: AskFailureKind,
+        val minimized: Boolean = false,
+    ) : CircleState()
 }
 
 class FloatingKoalaService : Service() {
@@ -155,6 +167,14 @@ class FloatingKoalaService : Service() {
     private var askJob: kotlinx.coroutines.Job? = null
     private var askGen = 0   // incremented per ask; guards stale completions from cancelled jobs
 
+    // ── Pill window (shows next to bubble when session is minimized) ──────────
+    private var pillView: ComposeView? = null
+    private var pillLayoutParams: WindowManager.LayoutParams? = null
+    private var pillOwner: ComposeOwner? = null
+
+    // ── Screen-off / focus listener ───────────────────────────────────────────
+    private var screenOffReceiver: android.content.BroadcastReceiver? = null
+
     // Rest: job that wakes the bubble when the rest timer expires
     private var restJob: Job? = null
 
@@ -191,6 +211,20 @@ class FloatingKoalaService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         owner.init()
+        screenOffReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context, intent: android.content.Intent) {
+                if (intent.action == android.content.Intent.ACTION_SCREEN_OFF) {
+                    val cs = circleState
+                    if (cs is CircleState.Asking && !cs.minimized) onMinimize()
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOffReceiver, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenOffReceiver, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF))
+        }
         // Warm up the backend early so a sleeping Render.com container is ready
         // by the time the user draws their first circle.
         serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) { ApiClient.warmUp() }
@@ -246,8 +280,11 @@ class FloatingKoalaService : Service() {
 
     override fun onDestroy() {
         restJob?.cancel()
+        screenOffReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        screenOffReceiver = null
         askJob?.cancel(); askJob = null
         serviceScope.cancel()
+        removePillView()
         onCircleClose()   // recycles any held bitmaps
         removeChatView()
         captureManager.destroy()
@@ -463,6 +500,14 @@ class FloatingKoalaService : Service() {
                         layoutParams.x = dragInitX + dx.toInt()
                         layoutParams.y = dragInitY + dy.toInt()
                         windowManager.updateViewLayout(floatingView, layoutParams)
+                        // Reposition the pill to follow the bubble
+                        val pView   = pillView
+                        val pParams = pillLayoutParams
+                        if (pView != null && pParams != null) {
+                            val dm = resources.displayMetrics
+                            positionPill(pParams, dm, pParams.width, pParams.height)
+                            try { windowManager.updateViewLayout(pView, pParams) } catch (_: Exception) {}
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -499,6 +544,8 @@ class FloatingKoalaService : Service() {
         layoutParams.height += menuZone
         windowManager.updateViewLayout(floatingView, layoutParams)
         menuOpen = true
+        // Hide pill during menu (menu shifts layoutParams.y, so pill would be misaligned)
+        pillView?.visibility = android.view.View.INVISIBLE
     }
 
     private fun hideMenu() {
@@ -507,6 +554,14 @@ class FloatingKoalaService : Service() {
         if (menuAbove) layoutParams.y = menuBaseY
         windowManager.updateViewLayout(floatingView, layoutParams)
         menuOpen = false
+        // Re-show and reposition pill after menu is gone
+        val pView   = pillView
+        val pParams = pillLayoutParams
+        if (pView != null && pParams != null) {
+            positionPill(pParams, resources.displayMetrics, pParams.width, pParams.height)
+            try { windowManager.updateViewLayout(pView, pParams) } catch (_: Exception) {}
+            pView.visibility = android.view.View.VISIBLE
+        }
     }
 
     private fun dismissBubble() {
@@ -645,8 +700,148 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onAskCancel() {
-        // onCircleClose handles job cancellation and deferred bitmap recycle
+        // Stop circle = real cancel; onCircleClose handles job and deferred bitmap recycle
         onCircleClose()
+    }
+
+    private fun onMinimize() {
+        val (newPhase, effect) = reducePhase(phaseFromCircleState(), PhaseEvent.Minimize)
+        applyMinimizeEffect(effect, newPhase)
+    }
+
+    private fun applyMinimizeEffect(effect: PhaseEffect, newPhase: Phase) {
+        when (effect) {
+            PhaseEffect.ShowPill -> {
+                // Minimize Asking/Failed: close overlay WITHOUT closeChat() (its !chatVisible guard
+                // has a 50ms window where it returns early). Go direct: removeChatView+showBubble.
+                syncCircleState(newPhase)
+                serviceScope.launch {
+                    removeChatView()
+                    showBubble()
+                    bubbleHidden = false
+                    addPillView()
+                }
+            }
+            PhaseEffect.EndSessionKeepChat -> {
+                // Minimize Result: session ends; chat stays open (shows Idle/main screen)
+                syncCircleState(newPhase)
+                endSession()
+                // Chat overlay stays; Compose re-renders to show main chat screen
+            }
+            else -> {}
+        }
+    }
+
+    private fun phaseFromCircleState(): Phase = when (val cs = circleState) {
+        is CircleState.Idle      -> Phase.Idle
+        is CircleState.Selecting -> Phase.Selecting
+        is CircleState.Cropped   -> Phase.Selecting
+        is CircleState.Asking    -> Phase.Asking(askGen, cs.minimized)
+        is CircleState.Result    -> Phase.ResultP(askGen, cs.minimized)
+        is CircleState.Failed    -> Phase.ErrorP(cs.kind, askGen, cs.minimized)
+    }
+
+    private fun syncCircleState(phase: Phase) {
+        val cs = circleState
+        circleState = when {
+            phase is Phase.Asking && cs is CircleState.Asking ->
+                cs.copy(minimized = phase.minimized)
+            phase is Phase.ResultP && cs is CircleState.Result ->
+                cs.copy(minimized = phase.minimized)
+            phase is Phase.ErrorP && cs is CircleState.Failed ->
+                cs.copy(minimized = phase.minimized)
+            else -> cs
+        }
+    }
+
+    private fun endSession() {
+        val prevJob   = askJob
+        val prevState = circleState
+        askJob = null
+        circleState = CircleState.Idle
+        removePillView()
+        when (prevState) {
+            is CircleState.Asking, is CircleState.Result, is CircleState.Failed -> {
+                if (prevJob != null && !prevJob.isCompleted) {
+                    prevJob.invokeOnCompletion {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { recyclePair(prevState) }
+                    }
+                    prevJob.cancel()
+                } else {
+                    recyclePair(prevState)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun addPillView() {
+        if (pillView != null || !::windowManager.isInitialized) return
+        val dm = resources.displayMetrics
+        val pillW = (220 * dm.density).toInt()
+        val pillH = (56 * dm.density).toInt()   // approx pill + shadow
+        val params = WindowManager.LayoutParams(
+            pillW, pillH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        )
+        params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        // Position above/below the bubble
+        positionPill(params, dm, pillW, pillH)
+        pillLayoutParams = params
+        val pOwner = ComposeOwner().apply { init() }
+        pillOwner = pOwner
+        val view = ComposeView(this).apply {
+            pOwner.attachToView(this)
+            setContent {
+                DozzieTheme {
+                    BubbleStatusPill(
+                        circleState = circleState,
+                        onClick     = { openChat() },
+                    )
+                }
+            }
+        }
+        pillView = view
+        try {
+            windowManager.addView(view, params)
+            pOwner.resume()
+        } catch (_: Exception) {
+            pillView  = null
+            pillOwner = null
+        }
+    }
+
+    private fun removePillView() {
+        pillView?.let { view ->
+            if (::windowManager.isInitialized) {
+                try { windowManager.removeView(view) } catch (_: Exception) {}
+            }
+        }
+        pillView  = null
+        pillLayoutParams = null
+        pillOwner?.destroy()
+        pillOwner = null
+    }
+
+    private fun positionPill(
+        params: WindowManager.LayoutParams,
+        dm: android.util.DisplayMetrics,
+        pillW: Int,
+        pillH: Int,
+    ) {
+        val gap      = (8 * dm.density).toInt()
+        val bubbleX  = layoutParams.x
+        val bubbleY  = layoutParams.y
+        val bubbleSz = (currentSizeDp * dm.density).toInt()
+        val cx       = bubbleX + bubbleSz / 2
+        val px       = (cx - pillW / 2).coerceIn(0, dm.widthPixels - pillW)
+        val aboveY   = bubbleY - pillH - gap
+        params.x = px
+        params.y = if (aboveY >= 0) aboveY else bubbleY + bubbleSz + gap
     }
 
     private fun onRetry() {
@@ -665,17 +860,28 @@ class FloatingKoalaService : Service() {
                 return@launch  // silent cancel — do NOT show error
             }
             // Guard: drop stale completions from a previous ask or after cancel
-            if (gen != askGen || circleState !is CircleState.Asking) return@launch
+            val asking = circleState as? CircleState.Asking ?: return@launch
+            if (gen != askGen) return@launch
+            val wasMinimized = asking.minimized
             when (outcome) {
-                is AskOutcome.Success            -> circleState = CircleState.Result(shot, crop, rect, outcome.response)
+                is AskOutcome.Success -> {
+                    circleState = CircleState.Result(shot, crop, rect, outcome.response, minimized = wasMinimized)
+                    if (wasMinimized) {
+                        // Update the pill text — pill window already up; Compose re-reads circleState
+                    }
+                }
                 is AskOutcome.Failure.SessionExpired -> {
                     onCircleClose()
                     SessionManager.notifySessionExpired()
                 }
-                is AskOutcome.Failure.RateLimited    -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.RateLimited)
-                is AskOutcome.Failure.NoNetwork      -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.NoNetwork)
-                is AskOutcome.Failure.ServerWaking   -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.ServerWaking)
-                is AskOutcome.Failure.UpstreamError  -> circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.UpstreamError)
+                is AskOutcome.Failure.RateLimited  ->
+                    circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.RateLimited, minimized = wasMinimized)
+                is AskOutcome.Failure.NoNetwork    ->
+                    circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.NoNetwork, minimized = wasMinimized)
+                is AskOutcome.Failure.ServerWaking ->
+                    circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.ServerWaking, minimized = wasMinimized)
+                is AskOutcome.Failure.UpstreamError ->
+                    circleState = CircleState.Failed(shot, crop, rect, AskFailureKind.UpstreamError, minimized = wasMinimized)
             }
         }
     }
@@ -685,6 +891,7 @@ class FloatingKoalaService : Service() {
         val prevState = circleState
         askJob = null
         circleState = CircleState.Idle
+        removePillView()
 
         when (prevState) {
             is CircleState.Selecting -> prevState.shot.recycle()
@@ -722,6 +929,8 @@ class FloatingKoalaService : Service() {
     }
 
     private suspend fun captureScreen() {
+        // Block new capture if a session already exists (Asking/Result/Failed)
+        if (circleState !is CircleState.Idle) return
         // Single-capture guard: a double-tap should not open two consent dialogs
         // or queue a second capture behind the first.
         if (!captureMutex.tryLock()) return
@@ -764,14 +973,29 @@ class FloatingKoalaService : Service() {
 
     private fun openChat() {
         if (chatView != null || !::floatingView.isInitialized) return
-        // 1. Bubble shrinks away…
-        bubbleHidden = true
-        chatOpenJob = serviceScope.launch {
-            delay(190)          // let the scale-out finish
-            // 2. …the bubble stops claiming touches while the chat owns the screen
-            hideBubble()
-            // 3. …and the frosted chat rises in
-            addChatView()
+        if (chatOpenJob?.isActive == true) return  // debounce: ignore second tap during open animation
+        val (newPhase, effect) = reducePhase(phaseFromCircleState(), PhaseEvent.BubbleTap)
+        when (effect) {
+            PhaseEffect.OpenOverlay -> {
+                // Reopen a minimized session
+                syncCircleState(newPhase)
+                removePillView()
+                bubbleHidden = true
+                chatOpenJob = serviceScope.launch {
+                    delay(190)
+                    hideBubble()
+                    addChatView()
+                }
+            }
+            else -> {
+                // Session not minimized or Idle — normal open (Idle triggers captureScreen)
+                bubbleHidden = true
+                chatOpenJob = serviceScope.launch {
+                    delay(190)
+                    hideBubble()
+                    addChatView()
+                }
+            }
         }
     }
 
@@ -822,19 +1046,23 @@ class FloatingKoalaService : Service() {
                         onCircleClose  = { onCircleClose() },
                         onAskConfirm   = { onAskConfirm() },
                         onAskCancel    = { onAskCancel() },
+                        onMinimize     = { onMinimize() },
                         onRetry        = { onRetry() },
                         captureNotice  = captureNotice,
                     )
                 }
             }
         }
-        // Back key: cancel circle-select if active, otherwise no-op (chat has its own close button)
+        // Back key: Selecting = cancel; Asking/Result/Failed = minimize
         view.setOnKeyListener { _, keyCode, event ->
             if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
                 event.action == android.view.KeyEvent.ACTION_UP &&
                 circleState !is CircleState.Idle
             ) {
-                onCircleClose()
+                when (circleState) {
+                    is CircleState.Selecting -> onCircleClose()
+                    else -> onMinimize()
+                }
                 true
             } else false
         }
@@ -849,7 +1077,11 @@ class FloatingKoalaService : Service() {
                     v.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
                         android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     ) {
-                        if (circleState !is CircleState.Idle) onCircleClose()
+                        when (circleState) {
+                            is CircleState.Idle -> {}
+                            is CircleState.Selecting -> onCircleClose()
+                            else -> onMinimize()
+                        }
                     }
                 }
                 override fun onViewDetachedFromWindow(v: android.view.View) {}

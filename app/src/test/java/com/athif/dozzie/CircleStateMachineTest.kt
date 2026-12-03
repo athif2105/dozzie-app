@@ -98,9 +98,87 @@ class CircleStateMachineTest {
         for (event in listOf(
             PhaseEvent.Cancel, PhaseEvent.Close, PhaseEvent.Retry, PhaseEvent.Redraw,
             PhaseEvent.CircleDone, PhaseEvent.AskSucceeded(99), PhaseEvent.AskFailed(99, AskFailureKind.UpstreamError),
+            PhaseEvent.Minimize, PhaseEvent.BubbleTap,
         )) {
             val (next, _) = reduce(Phase.Closed, event)
             assertEquals("Closed must absorb $event", Phase.Closed, next)
         }
+    }
+
+    // ── Minimize transitions ──────────────────────────────────────────────────
+
+    @Test fun `minimize while Asking sets minimized=true and emits ShowPill`() {
+        val (next, effect) = reduce(Phase.Asking(1), PhaseEvent.Minimize)
+        assertEquals(Phase.Asking(1, minimized = true), next)
+        assertEquals(PhaseEffect.ShowPill, effect)
+    }
+
+    @Test fun `minimize twice while Asking is a no-op`() {
+        val (after1, _) = reduce(Phase.Asking(1), PhaseEvent.Minimize)
+        val (after2, effect) = reduce(after1, PhaseEvent.Minimize)
+        assertEquals(Phase.Asking(1, minimized = true), after2)
+        assertEquals(PhaseEffect.None, effect)
+    }
+
+    @Test fun `BubbleTap while Asking minimized reopens overlay`() {
+        val minimized = Phase.Asking(1, minimized = true)
+        val (next, effect) = reduce(minimized, PhaseEvent.BubbleTap)
+        assertEquals(Phase.Asking(1, minimized = false), next)
+        assertEquals(PhaseEffect.OpenOverlay, effect)
+    }
+
+    @Test fun `result arrives while Asking minimized transitions to ResultP minimized`() {
+        val (next, effect) = reduce(Phase.Asking(1, minimized = true), PhaseEvent.AskSucceeded(1))
+        assertEquals(Phase.ResultP(1, minimized = true), next)
+        assertEquals(PhaseEffect.ShowPill, effect)
+    }
+
+    @Test fun `error arrives while Asking minimized transitions to ErrorP minimized`() {
+        val (next, effect) = reduce(Phase.Asking(1, minimized = true), PhaseEvent.AskFailed(1, AskFailureKind.NoNetwork))
+        assertEquals(Phase.ErrorP(AskFailureKind.NoNetwork, 1, minimized = true), next)
+        assertEquals(PhaseEffect.ShowPill, effect)
+    }
+
+    @Test fun `stop while minimized Asking still cancels (CancelAsk)`() {
+        val (next, effect) = reduce(Phase.Asking(1, minimized = true), PhaseEvent.Cancel)
+        assertEquals(Phase.Closed, next)
+        assertEquals(PhaseEffect.CancelAsk, effect)
+    }
+
+    @Test fun `BubbleTap while ResultP minimized reopens overlay`() {
+        val (next, effect) = reduce(Phase.ResultP(1, minimized = true), PhaseEvent.BubbleTap)
+        assertEquals(Phase.ResultP(1, minimized = false), next)
+        assertEquals(PhaseEffect.OpenOverlay, effect)
+    }
+
+    @Test fun `minimize Result ends session but keeps chat (EndSessionKeepChat)`() {
+        val (next, effect) = reduce(Phase.ResultP(1), PhaseEvent.Minimize)
+        assertEquals(Phase.Closed, next)
+        assertEquals(PhaseEffect.EndSessionKeepChat, effect)
+    }
+
+    @Test fun `minimize minimized Result is a no-op`() {
+        val (next, effect) = reduce(Phase.ResultP(1, minimized = true), PhaseEvent.Minimize)
+        assertEquals(Phase.ResultP(1, minimized = true), next)
+        assertEquals(PhaseEffect.None, effect)
+    }
+
+    @Test fun `new circle blocked (captureScreen gate) — CircleDone ignored while Asking`() {
+        val (next, effect) = reduce(Phase.Asking(1), PhaseEvent.CircleDone)
+        // Asking doesn't handle CircleDone — stays put
+        assertEquals(Phase.Asking(1), next)
+        assertEquals(PhaseEffect.None, effect)
+    }
+
+    @Test fun `minimize Error sets minimized=true and emits ShowPill`() {
+        val (next, effect) = reduce(Phase.ErrorP(AskFailureKind.NoNetwork, 1), PhaseEvent.Minimize)
+        assertEquals(Phase.ErrorP(AskFailureKind.NoNetwork, 1, minimized = true), next)
+        assertEquals(PhaseEffect.ShowPill, effect)
+    }
+
+    @Test fun `BubbleTap while ErrorP minimized reopens overlay`() {
+        val (next, effect) = reduce(Phase.ErrorP(AskFailureKind.NoNetwork, 1, minimized = true), PhaseEvent.BubbleTap)
+        assertEquals(Phase.ErrorP(AskFailureKind.NoNetwork, 1, minimized = false), next)
+        assertEquals(PhaseEffect.OpenOverlay, effect)
     }
 }

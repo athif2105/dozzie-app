@@ -584,7 +584,8 @@ private val GlassSecondary = Color(0xFF555555)
  * @param shot           Full-screen frozen bitmap.
  * @param rect           Bitmap-pixel rect of the circled region.
  * @param isServerWaking Pass true when a cold-start warm-up is in progress.
- * @param onCancel       Called when the user taps the stop circle or Back.
+ * @param onCancel       Called when the user taps the stop circle.
+ * @param onMinimize     Called when the user taps Minimize, swipes down, or taps outside.
  */
 @Composable
 internal fun TranslateOverlay(
@@ -592,7 +593,9 @@ internal fun TranslateOverlay(
     rect:           PixelRect,
     petId:          String  = "koala",
     isServerWaking: Boolean = false,
+    startedAtMs:    Long    = android.os.SystemClock.elapsedRealtime(),
     onCancel:       () -> Unit,
+    onMinimize:     () -> Unit = {},
 ) {
     val density  = LocalDensity.current
     val context  = LocalContext.current
@@ -612,8 +615,9 @@ internal fun TranslateOverlay(
     var dstRect by remember { mutableStateOf(DstRect(0f, 0f, 0f, 0f)) }
     val shotImageBitmap = remember(shot) { shot.asImageBitmap() }
 
-    // ── Status text stages ────────────────────────────────────────────────────
-    var readingStage by remember { mutableStateOf(0) }
+    // ── Status text stages (driven by startedAtMs so timer survives minimize/reopen) ──
+    val initialStage = readingStage(android.os.SystemClock.elapsedRealtime() - startedAtMs)
+    var readingStage by remember { mutableIntStateOf(initialStage) }
     val statusText = when {
         isServerWaking    -> "Waking up the server, one moment..."
         readingStage == 0 -> "Reading the text..."
@@ -621,12 +625,17 @@ internal fun TranslateOverlay(
         else              -> "Almost there..."
     }
 
-    LaunchedEffect(Unit) {
-        readingStage = 0
-        delay(8_000L)
-        readingStage = 1
-        delay(7_000L)
-        readingStage = 2
+    LaunchedEffect(startedAtMs) {
+        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAtMs
+        if (elapsed < 8_000L) {
+            delay(8_000L - elapsed)
+            readingStage = 1
+        }
+        val elapsed2 = android.os.SystemClock.elapsedRealtime() - startedAtMs
+        if (elapsed2 < 15_000L) {
+            delay(15_000L - elapsed2)
+            readingStage = 2
+        }
     }
 
     // Shimmer sweep across status text: 0→1 over 1.6s, ease-in-out loop.
@@ -828,19 +837,53 @@ internal fun TranslateOverlay(
 
         }
 
+        // ── Layer 2.5: tap-outside + swipe-down = minimize ───────────────────
+        val swipeDragState = remember { mutableStateOf(0f) }
+        val swipeThreshPx  = with(density) { 80.dp.toPx() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(remember(swipeThreshPx) {
+                    object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                        override fun onPostScroll(
+                            consumed: androidx.compose.ui.geometry.Offset,
+                            available: androidx.compose.ui.geometry.Offset,
+                            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+                        ): androidx.compose.ui.geometry.Offset {
+                            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0) {
+                                swipeDragState.value = (swipeDragState.value + available.y).coerceAtLeast(0f)
+                                return androidx.compose.ui.geometry.Offset(0f, available.y)
+                            }
+                            return androidx.compose.ui.geometry.Offset.Zero
+                        }
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            return if (swipeDragState.value >= swipeThreshPx) {
+                                onMinimize(); available
+                            } else {
+                                swipeDragState.value = 0f; Velocity.Zero
+                            }
+                        }
+                    }
+                })
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication        = null,
+                ) { onMinimize() },
+        )
+
         // ── Layer 3: reading pill + minimize button ───────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            // Minimize (top-right, below statusBar + 12dp)
+            // Minimize (top-right, below statusBar + 28dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 12.dp, end = 20.dp),
+                    .padding(top = 28.dp, end = 20.dp),
             ) {
-                MinimizeButton(onClick = onCancel)
+                MinimizeButton(onClick = onMinimize)
             }
 
             Box(
@@ -1089,6 +1132,15 @@ private val GrabberColor  = Color(0xFFD6D1CB)
 private val IconStroke      = Color(0xFFE8590C)
 private val ShimmerHighlight = Color(0xFF787370)  // SheetText + ~35% brightness for shimmer band
 
+// ── Pure reading-stage helper (unit-testable, clock-free) ────────────────────
+
+/** Returns the reading stage (0/1/2) for a given elapsed time since ask started. */
+fun readingStage(elapsedMs: Long): Int = when {
+    elapsedMs < 8_000L  -> 0
+    elapsedMs < 15_000L -> 1
+    else                -> 2
+}
+
 // ── Pure text helpers ─────────────────────────────────────────────────────────
 
 private val QUOTE_CHARS = setOf('"', '“', '”', '‘', '’', '\'')
@@ -1195,9 +1247,10 @@ private fun BottomInputPill(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun ResultScreen(
-    shot:     Bitmap,
-    response: AskResponse,
-    onClose:  () -> Unit,
+    shot:       Bitmap,
+    response:   AskResponse,
+    onClose:    () -> Unit,
+    onMinimize: () -> Unit = {},
 ) {
     val density   = LocalDensity.current
     val context   = LocalContext.current
@@ -1239,11 +1292,12 @@ internal fun ResultScreen(
     DisposableEffect(Unit) { onDispose { tts?.stop(); tts?.shutdown() } }
 
     // ── Dismiss guard ─────────────────────────────────────────────────────────
+    // All tap-outside / swipe / MinimizeButton paths in Result = Minimize.
     var closing by remember { mutableStateOf(false) }
     val closeOffsetY by animateFloatAsState(
         targetValue      = if (closing) with(density) { 400.dp.toPx() } else 0f,
         animationSpec    = tween(200),
-        finishedListener = { if (closing) onClose() },
+        finishedListener = { if (closing) onMinimize() },
         label            = "closeY",
     )
     fun dismiss() {
@@ -1382,12 +1436,12 @@ internal fun ResultScreen(
             indication        = null,
         ) { dismiss() })
 
-        // Minimize button: top-right, below statusBar + 12dp
+        // Minimize button: top-right, below statusBar + 28dp
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 12.dp, end = 20.dp)
+                .padding(top = 28.dp, end = 20.dp)
                 .graphicsLayer { alpha = entranceProgress },
         ) {
             MinimizeButton(onClick = ::dismiss)
@@ -1807,11 +1861,12 @@ private fun SectionBody(text: String) {
 
 @Composable
 internal fun AskErrorScreen(
-    shot:    Bitmap,
-    kind:    AskFailureKind,
-    onRetry: () -> Unit,
-    onRedraw: () -> Unit,
-    onClose: () -> Unit,
+    shot:       Bitmap,
+    kind:       AskFailureKind,
+    onRetry:    () -> Unit,
+    onRedraw:   () -> Unit,
+    onClose:    () -> Unit,
+    onMinimize: () -> Unit = {},
 ) {
     val context   = LocalContext.current
     val view      = LocalView.current
@@ -1875,9 +1930,9 @@ internal fun AskErrorScreen(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 12.dp, end = 20.dp),
+                .padding(top = 28.dp, end = 20.dp),
         ) {
-            MinimizeButton(onClick = onClose)
+            MinimizeButton(onClick = onMinimize)
         }
 
         // Bottom pill + actions
