@@ -160,18 +160,24 @@ internal fun SelectionScreen(
                 .fillMaxSize()
                 .pointerInput(shot) {
                     awaitEachGesture {
-                        if (strokeLocked) return@awaitEachGesture
-
+                        // Suspend here — awaitFirstDown yields the main thread until a finger lands.
+                        // The strokeLocked check must come AFTER this suspend point, not before it;
+                        // putting it before caused awaitEachGesture to spin without ever suspending
+                        // once strokeLocked was true, starving the main thread (infinite ANR loop).
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        if (strokeLocked) return@awaitEachGesture
                         down.consume()
+
+                        val gestureStartMs = android.os.SystemClock.elapsedRealtime()
+                        android.util.Log.d("DozzieCircle", "[down] thread=${Thread.currentThread().name} t=0ms")
 
                         // Reset for a new stroke
                         path.reset()
                         points.clear()
                         var lastPt: Offset? = null
+                        var eventCount = 0
 
                         fun addPt(p: Offset) {
-                            val vp = ViewPoint(p.x, p.y)
                             if (lastPt == null) {
                                 path.moveTo(p.x, p.y)
                             } else {
@@ -182,7 +188,7 @@ internal fun SelectionScreen(
                                 path.quadraticTo(lastPt!!.x, lastPt!!.y, mid.x, mid.y)
                             }
                             lastPt = p
-                            points.add(vp)
+                            points.add(ViewPoint(p.x, p.y))
                             strokeTick++
                         }
 
@@ -193,12 +199,25 @@ internal fun SelectionScreen(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             change.consume()
+                            eventCount++
+                            val histCount = change.historical.size
                             // Historical points for sub-frame accuracy
                             for (h in change.historical) addPt(h.position)
                             addPt(change.position)
+                            if (eventCount % 30 == 0) {
+                                android.util.Log.d("DozzieCircle",
+                                    "[move] events=$eventCount pts=${points.size} lastHistCount=$histCount " +
+                                    "thread=${Thread.currentThread().name} dt=${android.os.SystemClock.elapsedRealtime() - gestureStartMs}ms")
+                            }
                         } while (true)
 
+                        val liftMs = android.os.SystemClock.elapsedRealtime()
+                        android.util.Log.d("DozzieCircle",
+                            "[up] events=$eventCount totalPts=${points.size} " +
+                            "thread=${Thread.currentThread().name} dt=${liftMs - gestureStartMs}ms")
+
                         // Finger lifted
+                        val t0crop = android.os.SystemClock.elapsedRealtime()
                         val rect = cropFromPoints(
                             points    = points.toList(),
                             dstRect   = dstRect,
@@ -207,11 +226,17 @@ internal fun SelectionScreen(
                             paddingPx    = paddingPx,
                             minSizePx    = minSizePx,
                         )
+                        android.util.Log.d("DozzieCircle",
+                            "[crop] result=$rect dt=${android.os.SystemClock.elapsedRealtime() - t0crop}ms")
+
                         if (rect != null) {
                             strokeLocked = true
                             strokeTick++
+                            android.util.Log.d("DozzieCircle", "[launch delay400] thread=${Thread.currentThread().name}")
                             scope.launch {
                                 delay(400)           // briefly show circle before transitioning
+                                android.util.Log.d("DozzieCircle",
+                                    "[onCircleDone call] thread=${Thread.currentThread().name} dt=${android.os.SystemClock.elapsedRealtime() - gestureStartMs}ms")
                                 onCircleDone(rect)
                             }
                         } else {
@@ -331,6 +356,10 @@ internal fun CroppedPreviewScreen(
     onClose:     () -> Unit,
 ) {
     val cropImageBitmap = remember(crop) { crop.asImageBitmap() }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        android.util.Log.d("DozzieCircle", "[CroppedPreviewScreen composed] crop=${crop.width}x${crop.height} thread=${Thread.currentThread().name}")
+    }
 
     Box(
         modifier = Modifier
@@ -458,13 +487,28 @@ internal fun AskLoadingScreen(onCancel: () -> Unit) {
         label         = "spin",
     )
 
+    // After 15 s, show a friendly cold-start explanation.
+    var showWakeUpMessage by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(15_000L)
+        showWakeUpMessage = true
+    }
+
+    val bodyText = if (showWakeUpMessage) {
+        "Dozzie is waking up the server — this can take up to a minute. Hang tight! 🐾"
+    } else {
+        "Dozzie is reading…"
+    }
+
     Box(
         modifier         = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier            = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 32.dp),
         ) {
             Text(
                 text     = "🐾",
@@ -473,10 +517,11 @@ internal fun AskLoadingScreen(onCancel: () -> Unit) {
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                text       = "Dozzie is reading…",
+                text       = bodyText,
                 color      = Color.White,
-                fontSize   = 17.sp,
+                fontSize   = 16.sp,
                 fontFamily = Nunito,
+                textAlign  = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
             Box(

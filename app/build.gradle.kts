@@ -33,9 +33,16 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Set BASE_URL_RELEASE in local.properties or your CI environment before releasing.
-            val url = localProps.getProperty("BASE_URL_RELEASE", "https://api.dozzie.app/")
+            isDebuggable = false
+            // Override in local.properties with BASE_URL_RELEASE=... for custom endpoints.
+            // For Play Store, replace signingConfig with a real upload keystore (never the debug key).
+            val url = localProps.getProperty("BASE_URL_RELEASE", "https://dozzie-api.onrender.com/")
             buildConfigField("String", "BASE_URL", "\"$url\"")
+            // Sign with the debug keystore for sideloading / judge installs only.
+            // The debug key's SHA-1 is already registered in Google Cloud Console,
+            // so Google Sign-In works without extra setup.
+            // ⚠ Replace this with a real upload keystore before submitting to Play Store.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

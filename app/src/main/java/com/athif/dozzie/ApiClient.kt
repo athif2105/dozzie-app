@@ -2,28 +2,18 @@ package com.athif.dozzie
 
 import android.content.Context
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
-/**
- * Singleton Retrofit instance used for all Dozzie API calls.
- *
- * Base URL is set per build type via BuildConfig.BASE_URL:
- *   - debug:   http://10.0.2.2:8000/  (Android emulator → host machine localhost)
- *   - release: https://api.dozzie.app/ (production placeholder)
- *
- * Override BASE_URL_DEBUG in local.properties to point at your machine's
- * LAN IP when testing on a physical device (e.g. http://192.168.1.x:8000/).
- *
- * Phase 3b: AuthAuthenticator handles 401 → refresh → retry.
- * Phase 3c: wire authenticator.onRefreshFailed for session-expired handling.
- */
 object ApiClient {
 
-    @Volatile private var _retrofit:     Retrofit?          = null
+    @Volatile private var _retrofit:      Retrofit?          = null
     @Volatile private var _authenticator: AuthAuthenticator? = null
-    @Volatile private var _askRetrofit:  Retrofit?          = null
+    @Volatile private var _askRetrofit:   Retrofit?          = null
+    // A no-auth, short-timeout client for the /health warm-up ping.
+    @Volatile private var _healthClient:  OkHttpClient?      = null
 
     /** Exposes the authenticator so Phase 3c can register onRefreshFailed. */
     val authenticator: AuthAuthenticator?
@@ -44,6 +34,25 @@ object ApiClient {
             _askRetrofit ?: buildAsk(context.applicationContext).also { _askRetrofit = it }
         }
 
+    /**
+     * Fires a fire-and-forget GET /health to wake the server up early.
+     * Must be called from an IO coroutine. Ignores all failures silently.
+     */
+    fun warmUp() {
+        try {
+            val client = _healthClient ?: OkHttpClient.Builder()
+                .connectTimeout(5L, TimeUnit.SECONDS)
+                .readTimeout(5L, TimeUnit.SECONDS)
+                .build()
+                .also { _healthClient = it }
+            val request = Request.Builder()
+                .url("${BuildConfig.BASE_URL}health")
+                .get()
+                .build()
+            client.newCall(request).execute().close()
+        } catch (_: Exception) { /* intentionally ignored */ }
+    }
+
     private fun buildAsk(appContext: Context): Retrofit {
         // Ensure the main client (and its authenticator) is built first
         getInstance(appContext)
@@ -52,7 +61,9 @@ object ApiClient {
         val askClient = OkHttpClient.Builder()
             .addInterceptor(interceptor)
             .apply { if (auth != null) authenticator(auth) }
-            .readTimeout(40L, TimeUnit.SECONDS)
+            // 90s to tolerate a cold Render.com free-tier container waking up.
+            .readTimeout(90L, TimeUnit.SECONDS)
+            .connectTimeout(30L, TimeUnit.SECONDS)
             .build()
         return Retrofit.Builder()
             .baseUrl(BuildConfig.BASE_URL)

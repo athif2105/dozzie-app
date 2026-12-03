@@ -189,6 +189,9 @@ class FloatingKoalaService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         owner.init()
+        // Warm up the backend early so a sleeping Render.com container is ready
+        // by the time the user draws their first circle.
+        serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) { ApiClient.warmUp() }
         // Read the saved pet from DataStore, then build the floating view.
         // If the bubble was dismissed (or the system sticky-restarted us after
         // the user turned it off), don't resurrect it.
@@ -587,12 +590,23 @@ class FloatingKoalaService : Service() {
 
     private fun onCircleDone(rect: PixelRect) {
         val shot = (circleState as? CircleState.Selecting)?.shot ?: return
+        android.util.Log.d("DozzieCircle", "[onCircleDone] thread=${Thread.currentThread().name} shot=${shot.width}x${shot.height}")
         // Bitmap.createBitmap is CPU-bound on a full-screen image; run off Main.
         serviceScope.launch {
+            val t0 = android.os.SystemClock.elapsedRealtime()
             val crop = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 android.graphics.Bitmap.createBitmap(shot, rect.left, rect.top, rect.width, rect.height)
             }
+            android.util.Log.d("DozzieCircle",
+                "[createBitmap done] thread=${Thread.currentThread().name} crop=${crop.width}x${crop.height} dt=${android.os.SystemClock.elapsedRealtime() - t0}ms")
+            // Guard: if cancel fired while we were cropping, shot has been recycled — drop the result
+            if ((circleState as? CircleState.Selecting)?.shot !== shot) {
+                android.util.Log.d("DozzieCircle", "[onCircleDone] state changed during crop; discarding")
+                if (crop !== shot) crop.recycle()
+                return@launch
+            }
             circleState = CircleState.Cropped(shot, crop)
+            android.util.Log.d("DozzieCircle", "[state=Cropped] thread=${Thread.currentThread().name}")
         }
     }
 
