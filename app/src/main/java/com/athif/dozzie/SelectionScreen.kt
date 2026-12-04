@@ -1597,14 +1597,24 @@ internal fun ResultScreen(
     var closing by remember { mutableStateOf(false) }
     var followUpInputActive by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    // Stored in MutableState so the guard is always current inside closures
+    // (remember { } blocks and lambdas capture state *objects*, not values).
+    val chatDismissBlocked = remember { mutableStateOf(false) }
+    chatDismissBlocked.value = !shouldDismissOnOutsideTap(chatThread, followUpInFlight, followUpInputActive)
     val closeOffsetY by animateFloatAsState(
         targetValue      = if (closing) with(density) { 400.dp.toPx() } else 0f,
         animationSpec    = tween(200),
         finishedListener = { if (closing) onMinimize() },
         label            = "closeY",
     )
-    fun dismiss() {
+    // explicit = true: MinimizeButton / close — always fires even during chat.
+    // explicit = false (default): tap-outside / swipe — blocked when chat is active.
+    fun dismiss(explicit: Boolean = false) {
         if (closing) return
+        if (!explicit && chatDismissBlocked.value) {
+            keyboardController?.hide()
+            return
+        }
         speaker?.stop()
         speakerUiState = SpeakerUiState.Idle
         closing = true
@@ -1742,13 +1752,7 @@ internal fun ResultScreen(
         Box(modifier = Modifier.fillMaxSize().clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication        = null,
-        ) {
-            if (shouldDismissOnOutsideTap(chatThread, followUpInFlight, followUpInputActive)) {
-                dismiss()
-            } else {
-                keyboardController?.hide()
-            }
-        })
+        ) { dismiss() })
 
         // Minimize button: top-right, below statusBar + 28dp
         Box(
@@ -1758,7 +1762,7 @@ internal fun ResultScreen(
                 .padding(top = 28.dp, end = 20.dp)
                 .graphicsLayer { alpha = entranceProgress },
         ) {
-            MinimizeButton(onClick = ::dismiss)
+            MinimizeButton(onClick = { dismiss(explicit = true) })
         }
 
         // Sheet + input pill (safe-area aware)
