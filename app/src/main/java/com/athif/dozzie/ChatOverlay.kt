@@ -2,6 +2,7 @@ package com.athif.dozzie
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.util.Log
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -170,10 +171,14 @@ internal fun DozzieChatOverlay(
     circleState: CircleState = CircleState.Idle,
     onCircleDone: (PixelRect) -> Unit = {},
     onCircleRedraw: () -> Unit = {},
-    onCircleClose: () -> Unit = {},
+    onCircleClose: () -> Unit = {
+        Log.d("DozzieClose", "ChatOverlay.onCircleClose invoked\n${Log.getStackTraceString(Throwable())}")
+    },
     onAskConfirm: () -> Unit = {},
     onAskCancel: () -> Unit = {},
-    onMinimize: () -> Unit = {},
+    onMinimize: () -> Unit = {
+        Log.d("DozzieClose", "ChatOverlay.onMinimize invoked\n${Log.getStackTraceString(Throwable())}")
+    },
     onRetry: () -> Unit = {},
     captureNotice: String? = null,
     speaker: DozzieSpeaker? = null,

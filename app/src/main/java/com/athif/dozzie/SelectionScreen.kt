@@ -2,6 +2,7 @@ package com.athif.dozzie
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.Log
 import android.view.WindowManager
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.focus.onFocusChanged
@@ -1610,8 +1611,12 @@ internal fun ResultScreen(
     // explicit = true: MinimizeButton / close — always fires even during chat.
     // explicit = false (default): tap-outside / swipe — blocked when chat is active.
     fun dismiss(explicit: Boolean = false) {
+        val blocked = chatDismissBlocked.value
+        Log.d("DozzieClose", "ResultScreen.dismiss explicit=$explicit closing=$closing blocked=$blocked " +
+            "thread=${chatThread.size} inFlight=$followUpInFlight inputActive=$followUpInputActive\n" +
+            Log.getStackTraceString(Throwable()))
         if (closing) return
-        if (!explicit && chatDismissBlocked.value) {
+        if (!explicit && blocked) {
             keyboardController?.hide()
             return
         }
