@@ -281,6 +281,30 @@ class FollowUpTest {
         val item = ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, "What does it mean?")
         assertEquals("What does it mean?", item.retryQuestion)
     }
+
+    // ── shouldDismissOnOutsideTap ─────────────────────────────────────────────
+
+    @Test fun `empty thread, no inflight, no input active — dismisses`() {
+        assertTrue(shouldDismissOnOutsideTap(emptyList(), followUpInFlight = false, inputActive = false))
+    }
+
+    @Test fun `non-empty thread blocks dismiss`() {
+        val thread = listOf(ChatItem.UserMsg("hello"))
+        assertFalse(shouldDismissOnOutsideTap(thread, followUpInFlight = false, inputActive = false))
+    }
+
+    @Test fun `in-flight request blocks dismiss`() {
+        assertFalse(shouldDismissOnOutsideTap(emptyList(), followUpInFlight = true, inputActive = false))
+    }
+
+    @Test fun `input active blocks dismiss`() {
+        assertFalse(shouldDismissOnOutsideTap(emptyList(), followUpInFlight = false, inputActive = true))
+    }
+
+    @Test fun `all blocking conditions together block dismiss`() {
+        val thread = listOf(ChatItem.UserMsg("q"), ChatItem.AssistantMsg("a", 1))
+        assertFalse(shouldDismissOnOutsideTap(thread, followUpInFlight = true, inputActive = true))
+    }
 }
 
 // ── Pure helpers (mirror UI logic) ───────────────────────────────────────────

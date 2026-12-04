@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.background
@@ -1203,14 +1205,22 @@ private fun MinimizeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+internal fun shouldDismissOnOutsideTap(
+    chatThread:       List<ChatItem>,
+    followUpInFlight: Boolean,
+    inputActive:      Boolean,
+): Boolean = chatThread.isEmpty() && !followUpInFlight && !inputActive
+
 @Composable
 private fun FollowUpInputPill(
-    modifier:       Modifier = Modifier,
-    inFlight:       Boolean = false,
-    cooldownActive: Boolean = false,
-    onSend:         (String) -> Unit = {},
+    modifier:        Modifier = Modifier,
+    inFlight:        Boolean = false,
+    cooldownActive:  Boolean = false,
+    onSend:          (String) -> Unit = {},
+    onActiveChange:  (Boolean) -> Unit = {},
 ) {
-    var text by remember { mutableStateOf("") }
+    var text    by remember { mutableStateOf("") }
+    var focused by remember { mutableStateOf(false) }
     val hasText = text.isNotBlank()
     val canSend = hasText && !inFlight && !cooldownActive && text.length <= 1000
 
@@ -1223,7 +1233,12 @@ private fun FollowUpInputPill(
     ) {
         BasicTextField(
             value         = text,
-            onValueChange = { if (it.length <= 1000) text = it },
+            onValueChange = {
+                if (it.length <= 1000) {
+                    text = it
+                    onActiveChange(it.isNotBlank() || focused)
+                }
+            },
             singleLine    = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                 imeAction = androidx.compose.ui.text.input.ImeAction.Send,
@@ -1240,7 +1255,11 @@ private fun FollowUpInputPill(
             modifier    = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 22.dp, end = 60.dp)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .onFocusChanged { fs ->
+                    focused = fs.isFocused
+                    onActiveChange(fs.isFocused || text.isNotBlank())
+                },
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (!hasText) {
@@ -1576,6 +1595,8 @@ internal fun ResultScreen(
     // ── Dismiss guard ─────────────────────────────────────────────────────────
     // All tap-outside / swipe / MinimizeButton paths in Result = Minimize.
     var closing by remember { mutableStateOf(false) }
+    var followUpInputActive by remember { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val closeOffsetY by animateFloatAsState(
         targetValue      = if (closing) with(density) { 400.dp.toPx() } else 0f,
         animationSpec    = tween(200),
@@ -1721,7 +1742,13 @@ internal fun ResultScreen(
         Box(modifier = Modifier.fillMaxSize().clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication        = null,
-        ) { dismiss() })
+        ) {
+            if (shouldDismissOnOutsideTap(chatThread, followUpInFlight, followUpInputActive)) {
+                dismiss()
+            } else {
+                keyboardController?.hide()
+            }
+        })
 
         // Minimize button: top-right, below statusBar + 28dp
         Box(
@@ -1751,6 +1778,7 @@ internal fun ResultScreen(
                 inFlight               = followUpInFlight,
                 cooldownActive         = followUpCooldownActive,
                 onSend                 = onSendFollowUp,
+                onActiveChange         = { followUpInputActive = it },
             )
 
             // Sheet
