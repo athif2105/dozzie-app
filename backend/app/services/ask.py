@@ -26,17 +26,25 @@ _RATE_PER_DAY = 200
 _CACHE_TTL = 600
 
 
+_COOLDOWN_SECS = 3.0
+
+
 class _RateLimiter:
     def __init__(self):
         self._stamps: dict[str, list[float]] = defaultdict(list)
+        self._last_call: dict[str, float] = {}
 
     def check(self, user_id: str) -> None:
         now = time.time()
+        last = self._last_call.get(user_id, 0.0)
+        if now - last < _COOLDOWN_SECS:
+            raise HTTPException(status_code=429, detail="Please wait a moment before asking again")
         stamps = self._stamps[user_id]
         stamps[:] = [t for t in stamps if now - t < 86400]
         per_minute = sum(1 for t in stamps if now - t < 60)
         if per_minute >= _RATE_PER_MINUTE or len(stamps) >= _RATE_PER_DAY:
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
+        self._last_call[user_id] = now
         stamps.append(now)
 
 
@@ -173,25 +181,26 @@ def _system_prompt() -> str:
     return (
         f"You are Dozzie, a friendly pet companion. Reply in simple English. "
         f"Today's date is {today} (Asia/Kuala_Lumpur), so never call a current date 'future'. "
-        "Only transcribe text that is actually visible in the image, exactly as written. "
-        "Never invent or guess words. "
-        "If part of the text is unclear or cut off, say so plainly in 'reply' and transcribe only what you can read. "
-        "Ignore like counts, icons and UI elements. "
+        "STRICT ACCURACY RULES — apply to every field:\n"
+        "  - Only state names, numbers, places and facts that are visibly printed in the selected region.\n"
+        "  - If a word, name or detail is not clearly visible, do NOT guess or invent it. "
+        "Instead write (unclear) or (cut off) in that field.\n"
+        "  - Ignore like counts, share counts, icons and other UI chrome outside the selected text.\n"
         "Rules for each JSON field:\n"
-        "  original: the verbatim transcription.\n"
-        "  headline: a short clear English headline of max 12 words for what was circled. "
+        "  original: verbatim transcription of only the visible text in the selected region.\n"
+        "  headline: one short English line (max 12 words) for what was circled. "
         "If the circled content has its own headline or title, translate that. "
         "Otherwise write a short title that summarises it. "
-        "Empty string if there is nothing sensible. Do not wrap in quotation marks.\n"
-        "  english: the English translation of the BODY text only — do NOT repeat the headline. "
-        "No commentary, no transliteration, no notes about uncertainty, no mention of the script or language name. "
-        "Do not wrap in quotation marks.\n"
+        "Empty string if there is nothing sensible.\n"
+        "  english: English translation of the BODY text only. "
+        "Must NOT repeat or paraphrase the headline. "
+        "No commentary, no transliteration, no notes about uncertainty, no language name.\n"
         "  meaning: at most 3 short sentences covering slang, tone and context. "
-        "Put any uncertainty or notes here, not in english. Do not wrap in quotation marks.\n"
-        "  language: the name of the language (e.g. Tamil, Malay, Indonesian, Bengali, English). "
-        "Be precise between Malay and Indonesian: Rp/rupiah/UMR/Passpor → Indonesian; RM/pasport → Malay. "
+        "Put uncertainty notes here, not in english or reply.\n"
+        "  language: name of the language (e.g. Tamil, Malay, Indonesian, Bengali, English). "
+        "Rp/rupiah/UMR/Passpor → Indonesian; RM/pasport → Malay. "
         "If mixed or unsure, say so (e.g. Mixed Malay/English).\n"
-        "  reply: a short friendly response to show the user.\n"
+        "  reply: a short friendly message for the user. Must NOT repeat the headline.\n"
         'Return JSON: {"original": "...", "headline": "...", "english": "...", "meaning": "...", "language": "...", "reply": "..."}'
     )
 
@@ -295,3 +304,88 @@ async def call_ilmu(
     result = _parse_reply(raw_text, is_image=bool(img_b64))
     _cache.set(cache_key, result)
     return result
+
+
+async def call_followup(
+    user_id: str,
+    question: str,
+    context: dict,
+    history: list[dict],
+) -> dict:
+    _rate_limiter.check(user_id)
+
+    today = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d")
+    ctx_lines = []
+    if context.get("original"):
+        ctx_lines.append(f"Original text: {context['original']}")
+    if context.get("english"):
+        ctx_lines.append(f"English: {context['english']}")
+    if context.get("meaning"):
+        ctx_lines.append(f"Meaning: {context['meaning']}")
+    if context.get("language"):
+        ctx_lines.append(f"Language: {context['language']}")
+
+    sys_prompt = (
+        f"You are Dozzie, a friendly pet companion. Today is {today} (Asia/Kuala_Lumpur). "
+        "The user already asked about a piece of text on their screen; the context is provided below. "
+        "Answer the follow-up in 1 to 4 short sentences. "
+        "Answer in the language the user writes in. "
+        "If the answer is not in the context or you are not sure, say so instead of guessing. "
+        "Never invent names or details. "
+        "You only answer questions and never control the phone."
+        + ("\n\nContext:\n" + "\n".join(ctx_lines) if ctx_lines else "")
+    )
+
+    messages: list[dict] = [{"role": "system", "content": sys_prompt}]
+    for item in history[-8:]:
+        messages.append({"role": item["role"], "content": item["text"]})
+    messages.append({"role": "user", "content": question})
+
+    model = settings.ILMU_CHAT_MODEL
+    url = f"{settings.ILMU_BASE_URL.rstrip('/')}/chat/completions"
+    effort = settings.ILMU_REASONING_EFFORT
+
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "max_tokens": 400,
+                    "reasoning_effort": effort,
+                },
+            )
+            resp.raise_for_status()
+    except httpx.TimeoutException as exc:
+        logger.warning(
+            "ILMU followup timeout model=%s url=%s exc=%s elapsed_ms=%d",
+            model, url, type(exc).__name__, int((time.monotonic() - t0) * 1000),
+        )
+        raise HTTPException(status_code=502, detail="ILMU request timed out")
+    except httpx.HTTPStatusError as exc:
+        body_preview = exc.response.text[:500] if exc.response else ""
+        logger.warning(
+            "ILMU followup http error status=%s model=%s body=%r",
+            exc.response.status_code, model, body_preview,
+        )
+        raise HTTPException(status_code=502, detail="ILMU upstream error")
+    except httpx.RequestError as exc:
+        logger.warning(
+            "ILMU followup request error model=%s exc=%s", model, type(exc).__name__,
+        )
+        raise HTTPException(status_code=502, detail="ILMU connection error")
+
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    data = resp.json()
+    usage = data.get("usage") or {}
+    logger.info(
+        "ILMU followup ok model=%s effort=%s elapsed_ms=%d prompt_tokens=%s completion_tokens=%s",
+        model, effort, elapsed_ms,
+        usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
+    )
+
+    raw_text = data["choices"][0]["message"]["content"]
+    return {"reply": raw_text}

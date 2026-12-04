@@ -43,6 +43,7 @@ def auth_override():
 @pytest.fixture(autouse=True)
 def clean_state():
     ask_service._rate_limiter._stamps.clear()
+    ask_service._rate_limiter._last_call.clear()
     ask_service._cache._store.clear()
     yield
 
@@ -247,3 +248,15 @@ def test_missing_usage_does_not_crash(client):
         resp = client.post("/ask", json={"question": "hello"})
 
     assert resp.status_code == 200
+
+
+# ── 6. Part A: prompt accuracy rules ─────────────────────────────────────────
+
+def test_system_prompt_forbids_inventing_details():
+    prompt = ask_service._system_prompt()
+    assert "Only state names" in prompt or "only state" in prompt.lower() or "visibly printed" in prompt
+
+
+def test_system_prompt_reply_must_not_repeat_headline():
+    prompt = ask_service._system_prompt()
+    assert "Must NOT repeat" in prompt or "must not repeat" in prompt.lower()
