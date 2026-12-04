@@ -32,3 +32,32 @@ interface AskApiService {
     @POST("ask")
     suspend fun ask(@Body request: AskRequest): AskResponse
 }
+
+// ── Follow-up request / response ──────────────────────────────────────────────
+
+data class FollowUpRequest(
+    @SerializedName("question") val question: String,
+    @SerializedName("context")  val context:  FollowUpContext,
+    @SerializedName("history")  val history:  List<FollowUpHistoryItem>,
+)
+
+data class FollowUpContext(
+    @SerializedName("original") val original: String,
+    @SerializedName("english")  val english:  String,
+    @SerializedName("meaning")  val meaning:  String,
+    @SerializedName("language") val language: String,
+)
+
+data class FollowUpHistoryItem(
+    @SerializedName("role") val role: String,  // "user" | "assistant"
+    @SerializedName("text") val text: String,
+)
+
+data class FollowUpResponse(
+    @SerializedName("reply") val reply: String,
+)
+
+interface FollowUpApiService {
+    @POST("ask/followup")
+    suspend fun followUp(@Body request: FollowUpRequest): FollowUpResponse
+}

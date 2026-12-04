@@ -177,6 +177,8 @@ internal fun DozzieChatOverlay(
     onRetry: () -> Unit = {},
     captureNotice: String? = null,
     speaker: DozzieSpeaker? = null,
+    onSendFollowUp: (String) -> Unit = {},
+    onRetryFollowUp: (String) -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
@@ -551,11 +553,17 @@ internal fun DozzieChatOverlay(
                 onMinimize = onMinimize,
             )
             is CircleState.Result   -> if (!cs.minimized) ResultScreen(
-                shot       = cs.shot,
-                response   = cs.response,
-                onClose    = onCircleClose,
-                onMinimize = onMinimize,
-                speaker    = speaker,
+                shot                 = cs.shot,
+                response             = cs.response,
+                onClose              = onCircleClose,
+                onMinimize           = onMinimize,
+                speaker              = speaker,
+                petId                = petId,
+                chatThread           = cs.chat.thread,
+                followUpInFlight     = cs.chat.inFlight,
+                followUpCooldownActive = cs.chat.cooldownActive,
+                onSendFollowUp       = onSendFollowUp,
+                onRetryFollowUp      = onRetryFollowUp,
             )
             is CircleState.Failed   -> if (!cs.minimized) AskErrorScreen(
                 shot       = cs.shot,

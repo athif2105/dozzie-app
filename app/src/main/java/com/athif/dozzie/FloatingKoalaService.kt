@@ -100,6 +100,7 @@ sealed class CircleState {
         val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect,
         val response: AskResponse,
         val minimized: Boolean = false,
+        val chat: ChatState = ChatState(),
     ) : CircleState()
     data class Failed(
         val shot: android.graphics.Bitmap, val crop: android.graphics.Bitmap, val rect: PixelRect,
@@ -166,6 +167,12 @@ class FloatingKoalaService : Service() {
     private val askRepository: AskRepository by lazy { AskRepository.create(this) }
     private var askJob: kotlinx.coroutines.Job? = null
     private var askGen = 0   // incremented per ask; guards stale completions from cancelled jobs
+
+    // ── Follow-up chat state ──────────────────────────────────────────────────
+    private val followUpRepository: FollowUpRepository by lazy { FollowUpRepository.create(this) }
+    private var followUpJob: kotlinx.coroutines.Job? = null
+    private var followUpGen = 0
+    private var nextTtsId = 1  // unique gen for each AssistantMsg TTS
 
     // ── Pill window (shows next to bubble when session is minimized) ──────────
     private var pillView: ComposeView? = null
@@ -755,6 +762,8 @@ class FloatingKoalaService : Service() {
     }
 
     private fun endSession() {
+        followUpJob?.cancel()
+        followUpJob = null
         val prevJob   = askJob
         val prevState = circleState
         askJob = null
@@ -887,6 +896,8 @@ class FloatingKoalaService : Service() {
     }
 
     private fun startAsk(shot: android.graphics.Bitmap, crop: android.graphics.Bitmap, rect: PixelRect) {
+        followUpJob?.cancel()
+        followUpJob = null
         val gen = ++askGen
         circleState = CircleState.Asking(shot, crop, rect)
         askJob = serviceScope.launch {
@@ -929,8 +940,112 @@ class FloatingKoalaService : Service() {
         }
     }
 
+    // ── Follow-up: send new question ──────────────────────────────────────────
+
+    internal fun startFollowUp(question: String) {
+        if (question.isBlank() || question.length > 1000) return
+        val cs = circleState as? CircleState.Result ?: return
+        if (cs.chat.inFlight || cs.chat.cooldownActive) return
+        circleState = cs.copy(chat = cs.chat.copy(
+            thread   = cs.chat.thread + ChatItem.UserMsg(question) + ChatItem.Thinking,
+            inFlight = true,
+        ))
+        launchFollowUpJob(question)
+    }
+
+    // ── Follow-up: retry after error ──────────────────────────────────────────
+
+    internal fun retryFollowUp(question: String) {
+        val cs = circleState as? CircleState.Result ?: return
+        if (cs.chat.inFlight || cs.chat.cooldownActive) return
+        // Replace ErrorMsg (last item) with Thinking; user message stays
+        circleState = cs.copy(chat = cs.chat.copy(
+            thread   = cs.chat.thread.dropLast(1) + ChatItem.Thinking,
+            inFlight = true,
+        ))
+        launchFollowUpJob(question)
+    }
+
+    private fun launchFollowUpJob(question: String) {
+        val cs0 = circleState as? CircleState.Result ?: return
+        val gen = ++followUpGen
+        val ctx = FollowUpContext(
+            original = cs0.response.original ?: "",
+            english  = cs0.response.english  ?: cs0.response.reply,
+            meaning  = cs0.response.meaning  ?: "",
+            language = cs0.response.language ?: "",
+        )
+        followUpJob?.cancel()
+        followUpJob = serviceScope.launch {
+            // Build history from completed exchanges BEFORE the current question.
+            // chatThread currently ends with [UserMsg(question), Thinking], so drop 2.
+            val cs1 = circleState as? CircleState.Result
+            val history = cs1?.chat?.thread?.dropLast(2)
+                ?.mapNotNull { item -> when (item) {
+                    is ChatItem.UserMsg      -> FollowUpHistoryItem("user",      item.text)
+                    is ChatItem.AssistantMsg -> FollowUpHistoryItem("assistant", item.text)
+                    else -> null
+                } }
+                ?.takeLast(8)
+                ?: emptyList()
+
+            val outcome = try {
+                followUpRepository.followUp(question, ctx, history)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                val cs = circleState as? CircleState.Result
+                if (cs != null && gen == followUpGen) {
+                    circleState = cs.copy(chat = cs.chat.copy(
+                        thread   = cs.chat.thread.dropLast(1),
+                        inFlight = false,
+                    ))
+                }
+                throw e  // rethrow — never swallow CancellationException
+            }
+
+            if (gen != followUpGen) return@launch
+            val cs = circleState as? CircleState.Result ?: return@launch
+            val withoutThinking = cs.chat.thread.dropLast(1)
+
+            val newChat = when (outcome) {
+                is FollowUpOutcome.Success -> cs.chat.copy(
+                    thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, nextTtsId++),
+                    inFlight = false,
+                )
+                is FollowUpOutcome.Failure.Cooldown -> {
+                    serviceScope.launch {
+                        kotlinx.coroutines.delay(3000L)
+                        val cs2 = circleState as? CircleState.Result ?: return@launch
+                        if (gen == followUpGen)
+                            circleState = cs2.copy(chat = cs2.chat.copy(cooldownActive = false))
+                    }
+                    cs.chat.copy(
+                        thread         = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.Cooldown, question),
+                        inFlight       = false,
+                        cooldownActive = true,
+                    )
+                }
+                is FollowUpOutcome.Failure.DailyLimit -> cs.chat.copy(
+                    thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.DailyLimit, null),
+                    inFlight = false,
+                )
+                is FollowUpOutcome.Failure.SessionExpired -> {
+                    onCircleClose()
+                    SessionManager.notifySessionExpired()
+                    return@launch
+                }
+                else -> cs.chat.copy(
+                    thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, question),
+                    inFlight = false,
+                )
+            }
+            circleState = cs.copy(chat = newChat)
+        }
+    }
+
     private fun onCircleClose() {
         speaker.stop()
+        followUpJob?.cancel()
+        followUpJob = null
         val prevJob   = askJob
         val prevState = circleState
         askJob = null
@@ -1079,21 +1194,23 @@ class FloatingKoalaService : Service() {
                     // Starts hidden so the entrance animations actually play
                     // after the window is attached, then the service flips it.
                     DozzieChatOverlay(
-                        petId          = petId,
-                        visible        = chatVisible,
-                        onClose        = { closeChat() },
-                        onMicGranted   = { upgradeForegroundForMic() },
-                        onCircle       = { serviceScope.launch { captureScreen() } },
-                        circleState    = circleState,
-                        onCircleDone   = { rect -> onCircleDone(rect) },
-                        onCircleRedraw = { onCircleRedraw() },
-                        onCircleClose  = { onCircleClose() },
-                        onAskConfirm   = { onAskConfirm() },
-                        onAskCancel    = { onAskCancel() },
-                        onMinimize     = { onMinimize() },
-                        onRetry        = { onRetry() },
-                        captureNotice  = captureNotice,
-                        speaker        = speaker,
+                        petId            = petId,
+                        visible          = chatVisible,
+                        onClose          = { closeChat() },
+                        onMicGranted     = { upgradeForegroundForMic() },
+                        onCircle         = { serviceScope.launch { captureScreen() } },
+                        circleState      = circleState,
+                        onCircleDone     = { rect -> onCircleDone(rect) },
+                        onCircleRedraw   = { onCircleRedraw() },
+                        onCircleClose    = { onCircleClose() },
+                        onAskConfirm     = { onAskConfirm() },
+                        onAskCancel      = { onAskCancel() },
+                        onMinimize       = { onMinimize() },
+                        onRetry          = { onRetry() },
+                        captureNotice    = captureNotice,
+                        speaker          = speaker,
+                        onSendFollowUp   = { q -> startFollowUp(q) },
+                        onRetryFollowUp  = { q -> retryFollowUp(q) },
                     )
                 }
             }

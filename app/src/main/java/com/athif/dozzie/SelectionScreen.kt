@@ -3,6 +3,9 @@ package com.athif.dozzie
 import android.graphics.Bitmap
 import android.os.Build
 import android.view.WindowManager
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1201,56 +1204,322 @@ private fun MinimizeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BottomInputPill(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
+private fun FollowUpInputPill(
+    modifier:       Modifier = Modifier,
+    inFlight:       Boolean = false,
+    cooldownActive: Boolean = false,
+    onSend:         (String) -> Unit = {},
+) {
+    var text by remember { mutableStateOf("") }
+    val hasText = text.isNotBlank()
+    val canSend = hasText && !inFlight && !cooldownActive && text.length <= 1000
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(60.dp)
             .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
-            .background(Color.White, RoundedCornerShape(50))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication        = null,
-            ) {
-                Toast.makeText(context, "Follow-up questions are coming soon", Toast.LENGTH_SHORT).show()
-            },
+            .background(Color.White, RoundedCornerShape(50)),
     ) {
-        Text(
-            text       = "Ask Dozzie about this",
-            color      = SheetCaption,
-            fontSize   = 16.sp,
-            fontFamily = Nunito,
-            maxLines   = 1,
-            modifier   = Modifier
+        BasicTextField(
+            value         = text,
+            onValueChange = { if (it.length <= 1000) text = it },
+            singleLine    = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onSend = { if (canSend) { onSend(text.trim()); text = "" } },
+            ),
+            textStyle = androidx.compose.ui.text.TextStyle(
+                fontFamily = Nunito,
+                fontSize   = 16.sp,
+                color      = SheetText,
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(OrangeBorder),
+            modifier    = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 22.dp, end = 60.dp),
+                .padding(start = 22.dp, end = 60.dp)
+                .fillMaxWidth(),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (!hasText) {
+                        Text(
+                            text       = "Ask Dozzie about this",
+                            color      = SheetCaption,
+                            fontSize   = 16.sp,
+                            fontFamily = Nunito,
+                            maxLines   = 1,
+                        )
+                    }
+                    inner()
+                }
+            },
         )
+        // Char counter when approaching limit
+        if (text.length > 900) {
+            Text(
+                text     = "${text.length}/1000",
+                color    = if (text.length >= 1000) Color.Red else SheetCaption,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 56.dp, bottom = 6.dp),
+            )
+        }
+        // Send / mic button
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 10.dp)
                 .size(40.dp)
-                .background(OrangeBorder, CircleShape),
+                .background(
+                    if (hasText && canSend) OrangeBorder
+                    else if (hasText) OrangeBorder.copy(alpha = 0.4f)
+                    else OrangeBorder,
+                    CircleShape,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication        = null,
+                    enabled           = !inFlight && !cooldownActive,
+                ) {
+                    if (canSend) { onSend(text.trim()); text = "" }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector        = Icons.Outlined.Mic,
-                contentDescription = "Mic",
-                tint               = Color.White,
-                modifier           = Modifier.size(20.dp),
+            androidx.compose.animation.AnimatedContent(
+                targetState = hasText,
+                transitionSpec = {
+                    androidx.compose.animation.fadeIn(tween(150)) togetherWith
+                        androidx.compose.animation.fadeOut(tween(150))
+                },
+                label = "sendMicSwap",
+            ) { showSend ->
+                if (showSend) {
+                    Icon(
+                        imageVector        = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send",
+                        tint               = Color.White,
+                        modifier           = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector        = Icons.Outlined.Mic,
+                        contentDescription = "Mic",
+                        tint               = Color.White,
+                        modifier           = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallPetAvatar(petId: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier) {
+        when (petId) {
+            "otter"    -> OtterHeadAvatar(Modifier.fillMaxSize())
+            "capybara" -> CapybaraHeadAvatar(Modifier.fillMaxSize())
+            "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
+            else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun ThinkingDots() {
+    val transition = rememberInfiniteTransition(label = "thinking")
+    Row(
+        verticalAlignment     = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+    ) {
+        for (i in 0..2) {
+            val scale by transition.animateFloat(
+                initialValue  = 0.6f,
+                targetValue   = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation   = tween(400, delayMillis = i * 150, easing = FastOutSlowInEasing),
+                    repeatMode  = RepeatMode.Reverse,
+                ),
+                label = "dot$i",
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .background(SheetCaption, CircleShape),
             )
         }
     }
 }
 
 @Composable
+private fun ChatBubble(
+    item:              ChatItem,
+    petId:             String,
+    chatSpeakingTtsId: Int?,
+    chatSpeakerHs:     HighlightState?,
+    animEnabled:       Boolean,
+    speaker:           DozzieSpeaker?,
+    onRetryFollowUp:   (String) -> Unit,
+    onSpeakBubble:     (Int, String) -> Unit,
+) {
+    when (item) {
+        is ChatItem.UserMsg -> {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    text       = item.text,
+                    color      = Color.White,
+                    fontSize   = 15.sp,
+                    fontFamily = Nunito,
+                    lineHeight  = 22.sp,
+                    modifier   = Modifier
+                        .background(OrangeBorder, RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .widthIn(max = 260.dp),
+                )
+            }
+        }
+        is ChatItem.AssistantMsg -> {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier          = Modifier.fillMaxWidth(),
+            ) {
+                SmallPetAvatar(
+                    petId    = petId,
+                    modifier = Modifier.size(28.dp).clip(CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                val isSpeaking = chatSpeakingTtsId == item.ttsId
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFFF5F3F0), RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .widthIn(max = 260.dp),
+                    ) {
+                        // Highlight the word being spoken
+                        val hs = if (isSpeaking) chatSpeakerHs else null
+                        Text(
+                            text       = buildHighlightedSegment(item.text, 0, hs),
+                            fontSize   = 15.sp,
+                            fontFamily = Nunito,
+                            lineHeight  = 22.sp,
+                        )
+                    }
+                    // Speaker button (small, below bubble)
+                    if (speaker != null) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 4.dp, top = 2.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) { onSpeakBubble(item.ttsId, item.text) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector        = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
+                                                     else Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = if (isSpeaking) "Stop" else "Read aloud",
+                                tint               = if (isSpeaking) OrangeBorder else SheetCaption,
+                                modifier           = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        is ChatItem.Thinking -> {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier          = Modifier.fillMaxWidth(),
+            ) {
+                SmallPetAvatar(
+                    petId    = petId,
+                    modifier = Modifier.size(28.dp).clip(CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFFF5F3F0), RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    if (animEnabled) ThinkingDots()
+                    else Text("…", fontSize = 15.sp, fontFamily = Nunito, color = SheetCaption)
+                }
+            }
+        }
+        is ChatItem.ErrorMsg -> {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier          = Modifier.fillMaxWidth(),
+            ) {
+                SmallPetAvatar(
+                    petId    = petId,
+                    modifier = Modifier.size(28.dp).clip(CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                val errorText = when (item.kind) {
+                    is FollowUpErrorKind.Cooldown   -> "Give me a second…"
+                    is FollowUpErrorKind.DailyLimit -> "You've used today's questions. Come back tomorrow."
+                    is FollowUpErrorKind.NoNetwork  -> "I couldn't reach my brain. Try again?"
+                }
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFFF5F3F0), RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .widthIn(max = 260.dp),
+                    ) {
+                        Text(
+                            text       = errorText,
+                            color      = SheetCaption,
+                            fontSize   = 14.sp,
+                            fontFamily = Nunito,
+                            lineHeight  = 20.sp,
+                        )
+                    }
+                    if (item.retryQuestion != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text     = "Retry",
+                            color    = OrangeBorder,
+                            fontSize = 13.sp,
+                            fontFamily = Nunito,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) { onRetryFollowUp(item.retryQuestion) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ResultScreen(
-    shot:       Bitmap,
-    response:   AskResponse,
-    onClose:    () -> Unit,
-    onMinimize: () -> Unit = {},
-    speaker:    DozzieSpeaker? = null,
+    shot:                   Bitmap,
+    response:               AskResponse,
+    onClose:                () -> Unit,
+    onMinimize:             () -> Unit = {},
+    speaker:                DozzieSpeaker? = null,
+    petId:                  String = "koala",
+    chatThread:             List<ChatItem> = emptyList(),
+    followUpInFlight:       Boolean = false,
+    followUpCooldownActive: Boolean = false,
+    onSendFollowUp:         (String) -> Unit = {},
+    onRetryFollowUp:        (String) -> Unit = {},
 ) {
     val density   = LocalDensity.current
     val context   = LocalContext.current
@@ -1268,18 +1537,33 @@ internal fun ResultScreen(
     val animEnabled = animScale > 0f
 
     // ── TTS speaker state ─────────────────────────────────────────────────────
-    var speakerUiState by remember { mutableStateOf<SpeakerUiState>(SpeakerUiState.Idle) }
+    var speakerUiState    by remember { mutableStateOf<SpeakerUiState>(SpeakerUiState.Idle) }
     val isSpeaking = speakerUiState != SpeakerUiState.Idle
+    // Which chat bubble ttsId is currently speaking (null = main result or not speaking)
+    var chatSpeakingTtsId by remember { mutableStateOf<Int?>(null) }
+    var chatSpeakerHs     by remember { mutableStateOf<HighlightState?>(null) }
     DisposableEffect(speaker) {
         speaker?.callback = object : DozzieSpeakerCallback {
-            override fun onPreparing()    { speakerUiState = SpeakerUiState.Preparing }
-            override fun onStart()        { speakerUiState = SpeakerUiState.Speaking(null) }
-            override fun onRange(segIndex: Int, wordStart: Int, wordEnd: Int) {
-                speakerUiState = SpeakerUiState.Speaking(HighlightState(segIndex, wordStart, wordEnd))
+            override fun onPreparing() {
+                if (chatSpeakingTtsId == null) speakerUiState = SpeakerUiState.Preparing
             }
-            override fun onDone()         { speakerUiState = SpeakerUiState.Idle }
+            override fun onStart() {
+                if (chatSpeakingTtsId == null) speakerUiState = SpeakerUiState.Speaking(null)
+            }
+            override fun onRange(segIndex: Int, wordStart: Int, wordEnd: Int) {
+                val hs = HighlightState(segIndex, wordStart, wordEnd)
+                if (chatSpeakingTtsId != null) chatSpeakerHs = hs
+                else speakerUiState = SpeakerUiState.Speaking(hs)
+            }
+            override fun onDone() {
+                chatSpeakingTtsId = null
+                chatSpeakerHs     = null
+                speakerUiState    = SpeakerUiState.Idle
+            }
             override fun onError(msg: String) {
-                speakerUiState = SpeakerUiState.Idle
+                chatSpeakingTtsId = null
+                chatSpeakerHs     = null
+                speakerUiState    = SpeakerUiState.Idle
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
             }
         }
@@ -1459,11 +1743,14 @@ internal fun ResultScreen(
             val maxSheetH = maxHeight * 0.70f
 
             // Input pill
-            BottomInputPill(
-                modifier = Modifier
+            FollowUpInputPill(
+                modifier               = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
                     .graphicsLayer { alpha = entranceProgress },
+                inFlight               = followUpInFlight,
+                cooldownActive         = followUpCooldownActive,
+                onSend                 = onSendFollowUp,
             )
 
             // Sheet
@@ -1508,6 +1795,10 @@ internal fun ResultScreen(
                         LaunchedEffect(activeHs?.segIndex) {
                             val idx = activeHs?.segIndex ?: return@LaunchedEffect
                             bivrs.getOrNull(idx)?.bringIntoView()
+                        }
+                        // Auto-scroll to bottom when chat thread grows
+                        LaunchedEffect(chatThread.size) {
+                            if (chatThread.isNotEmpty()) scrollState.animateScrollTo(scrollState.maxValue)
                         }
                         Column(
                             modifier = Modifier
@@ -1574,6 +1865,54 @@ internal fun ResultScreen(
                                     )
                                     Spacer(Modifier.height(16.dp))
                                 }
+                            }
+                            // ── Chat thread ───────────────────────────────
+                            if (chatThread.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(Color(0xFFEEEAE5)),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, end = 4.dp),
+                                ) {
+                                    for (item in chatThread) {
+                                        ChatBubble(
+                                            item              = item,
+                                            petId             = petId,
+                                            chatSpeakingTtsId = chatSpeakingTtsId,
+                                            chatSpeakerHs     = chatSpeakerHs,
+                                            animEnabled       = animEnabled,
+                                            speaker           = speaker,
+                                            onRetryFollowUp   = onRetryFollowUp,
+                                            onSpeakBubble     = { ttsId, text ->
+                                                val locale = localeForShown(false, text, null)
+                                                if (chatSpeakingTtsId == ttsId) {
+                                                    speaker?.stop()
+                                                    chatSpeakingTtsId = null
+                                                    chatSpeakerHs     = null
+                                                } else {
+                                                    chatSpeakingTtsId = ttsId
+                                                    chatSpeakerHs     = null
+                                                    speakerUiState    = SpeakerUiState.Idle
+                                                    speaker?.speak(
+                                                        gen      = ttsId,
+                                                        segments = listOf(TtsSegment(text)),
+                                                        locale   = locale,
+                                                        tapMs    = System.currentTimeMillis(),
+                                                    )
+                                                }
+                                            },
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
 
