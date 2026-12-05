@@ -2,10 +2,8 @@ package com.athif.dozzie
 
 import android.graphics.Bitmap
 import android.os.Build
-import android.util.Log
 import android.view.WindowManager
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -1206,22 +1204,15 @@ private fun MinimizeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-internal fun shouldDismissOnOutsideTap(
-    chatThread:       List<ChatItem>,
-    followUpInFlight: Boolean,
-    inputActive:      Boolean,
-): Boolean = chatThread.isEmpty() && !followUpInFlight && !inputActive
 
 @Composable
 private fun FollowUpInputPill(
-    modifier:        Modifier = Modifier,
-    inFlight:        Boolean = false,
-    cooldownActive:  Boolean = false,
-    onSend:          (String) -> Unit = {},
-    onActiveChange:  (Boolean) -> Unit = {},
+    modifier:       Modifier = Modifier,
+    inFlight:       Boolean = false,
+    cooldownActive: Boolean = false,
+    onSend:         (String) -> Unit = {},
 ) {
     var text    by remember { mutableStateOf("") }
-    var focused by remember { mutableStateOf(false) }
     val hasText = text.isNotBlank()
     val canSend = hasText && !inFlight && !cooldownActive && text.length <= 1000
 
@@ -1235,10 +1226,7 @@ private fun FollowUpInputPill(
         BasicTextField(
             value         = text,
             onValueChange = {
-                if (it.length <= 1000) {
-                    text = it
-                    onActiveChange(it.isNotBlank() || focused)
-                }
+                if (it.length <= 1000) text = it
             },
             singleLine    = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -1257,10 +1245,7 @@ private fun FollowUpInputPill(
                 .align(Alignment.CenterStart)
                 .padding(start = 22.dp, end = 60.dp)
                 .fillMaxWidth()
-                .onFocusChanged { fs ->
-                    focused = fs.isFocused
-                    onActiveChange(fs.isFocused || text.isNotBlank())
-                },
+                ,
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (!hasText) {
@@ -1593,33 +1578,17 @@ internal fun ResultScreen(
         }
     }
 
-    // ── Dismiss guard ─────────────────────────────────────────────────────────
-    // All tap-outside / swipe / MinimizeButton paths in Result = Minimize.
+    // ── Dismiss ───────────────────────────────────────────────────────────────
     var closing by remember { mutableStateOf(false) }
-    var followUpInputActive by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
-    // Stored in MutableState so the guard is always current inside closures
-    // (remember { } blocks and lambdas capture state *objects*, not values).
-    val chatDismissBlocked = remember { mutableStateOf(false) }
-    chatDismissBlocked.value = !shouldDismissOnOutsideTap(chatThread, followUpInFlight, followUpInputActive)
     val closeOffsetY by animateFloatAsState(
         targetValue      = if (closing) with(density) { 400.dp.toPx() } else 0f,
         animationSpec    = tween(200),
         finishedListener = { if (closing) onMinimize() },
         label            = "closeY",
     )
-    // explicit = true: MinimizeButton / close — always fires even during chat.
-    // explicit = false (default): tap-outside / swipe — blocked when chat is active.
-    fun dismiss(explicit: Boolean = false) {
-        val blocked = chatDismissBlocked.value
-        Log.d("DozzieClose", "ResultScreen.dismiss explicit=$explicit closing=$closing blocked=$blocked " +
-            "thread=${chatThread.size} inFlight=$followUpInFlight inputActive=$followUpInputActive\n" +
-            Log.getStackTraceString(Throwable()))
+    fun dismiss() {
         if (closing) return
-        if (!explicit && blocked) {
-            keyboardController?.hide()
-            return
-        }
         speaker?.stop()
         speakerUiState = SpeakerUiState.Idle
         closing = true
@@ -1753,11 +1722,11 @@ internal fun ResultScreen(
             }
         }
 
-        // Tap-to-close background layer (absorbed by sheet/pill/minimize above)
+        // Outside-tap: hide keyboard only, never close the sheet.
         Box(modifier = Modifier.fillMaxSize().clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication        = null,
-        ) { dismiss() })
+        ) { keyboardController?.hide() })
 
         // Minimize button: top-right, below statusBar + 28dp
         Box(
@@ -1767,7 +1736,7 @@ internal fun ResultScreen(
                 .padding(top = 28.dp, end = 20.dp)
                 .graphicsLayer { alpha = entranceProgress },
         ) {
-            MinimizeButton(onClick = { dismiss(explicit = true) })
+            MinimizeButton(onClick = ::dismiss)
         }
 
         // Sheet + input pill (safe-area aware)
@@ -1784,10 +1753,9 @@ internal fun ResultScreen(
                     .align(Alignment.BottomCenter)
                     .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
                     .graphicsLayer { alpha = entranceProgress },
-                inFlight               = followUpInFlight,
-                cooldownActive         = followUpCooldownActive,
-                onSend                 = onSendFollowUp,
-                onActiveChange         = { followUpInputActive = it },
+                inFlight       = followUpInFlight,
+                cooldownActive = followUpCooldownActive,
+                onSend         = onSendFollowUp,
             )
 
             // Sheet

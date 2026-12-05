@@ -1,6 +1,5 @@
 package com.athif.dozzie
 
-import android.util.Log
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -226,7 +225,6 @@ class FloatingKoalaService : Service() {
             override fun onReceive(ctx: android.content.Context, intent: android.content.Intent) {
                 if (intent.action == android.content.Intent.ACTION_SCREEN_OFF) {
                     val cs = circleState
-                    Log.d("DozzieClose", "screen-off cs=${cs::class.simpleName}")
                     if (cs is CircleState.Asking && !cs.minimized) onMinimize()
                 }
             }
@@ -714,13 +712,11 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onMinimize() {
-        Log.d("DozzieClose", "onMinimize cs=${circleState::class.simpleName}\n${Log.getStackTraceString(Throwable())}")
         val (newPhase, effect) = reducePhase(phaseFromCircleState(), PhaseEvent.Minimize)
         applyMinimizeEffect(effect, newPhase)
     }
 
     private fun applyMinimizeEffect(effect: PhaseEffect, newPhase: Phase) {
-        Log.d("DozzieClose", "applyMinimizeEffect effect=$effect newPhase=$newPhase")
         when (effect) {
             PhaseEffect.ShowPill -> {
                 // Minimize Asking/Failed: close overlay WITHOUT closeChat() (its !chatVisible guard
@@ -754,7 +750,6 @@ class FloatingKoalaService : Service() {
 
     private fun syncCircleState(phase: Phase) {
         val cs = circleState
-        Log.d("DozzieClose", "syncCircleState phase=$phase cs=${cs::class.simpleName}")
         circleState = when {
             phase is Phase.Asking && cs is CircleState.Asking ->
                 cs.copy(minimized = phase.minimized)
@@ -767,7 +762,6 @@ class FloatingKoalaService : Service() {
     }
 
     private fun endSession() {
-        Log.d("DozzieClose", "endSession cs=${circleState::class.simpleName}\n${Log.getStackTraceString(Throwable())}")
         followUpJob?.cancel()
         followUpJob = null
         val prevJob   = askJob
@@ -1049,7 +1043,6 @@ class FloatingKoalaService : Service() {
     }
 
     private fun onCircleClose() {
-        Log.d("DozzieClose", "onCircleClose cs=${circleState::class.simpleName}\n${Log.getStackTraceString(Throwable())}")
         speaker.stop()
         followUpJob?.cancel()
         followUpJob = null
@@ -1222,14 +1215,7 @@ class FloatingKoalaService : Service() {
                 }
             }
         }
-        val view = object : android.widget.FrameLayout(this) {
-            override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
-                if (ev?.action == android.view.MotionEvent.ACTION_DOWN) {
-                    Log.d("DozzieClose", "window-touch DOWN x=${ev.rawX.toInt()} y=${ev.rawY.toInt()} cs=${circleState::class.simpleName}")
-                }
-                return super.dispatchTouchEvent(ev)
-            }
-        }.also {
+        val view = android.widget.FrameLayout(this).also {
             it.addView(composeView)
             owner.attachToView(it)   // root view the WindowManager holds must also carry the owners
         }
@@ -1239,7 +1225,6 @@ class FloatingKoalaService : Service() {
                 event.action == android.view.KeyEvent.ACTION_UP &&
                 circleState !is CircleState.Idle
             ) {
-                Log.d("DozzieClose", "back-key cs=${circleState::class.simpleName}")
                 when (circleState) {
                     is CircleState.Selecting -> onCircleClose()
                     else -> onMinimize()
@@ -1258,7 +1243,6 @@ class FloatingKoalaService : Service() {
                     v.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
                         android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     ) {
-                        Log.d("DozzieClose", "OnBackInvoked cs=${circleState::class.simpleName}")
                         when (circleState) {
                             is CircleState.Idle -> {}
                             is CircleState.Selecting -> onCircleClose()
@@ -1281,7 +1265,6 @@ class FloatingKoalaService : Service() {
     }
 
     private fun closeChat() {
-        Log.d("DozzieClose", "closeChat chatView=${chatView != null} chatVisible=$chatVisible\n${Log.getStackTraceString(Throwable())}")
         if (chatView == null || !chatVisible) return
         // Cancel a pending half-finished open so its delayed hideBubble() can't
         // land after our showBubble() and leave the bubble stale/hidden
@@ -1297,7 +1280,6 @@ class FloatingKoalaService : Service() {
     }
 
     private fun removeChatView() {
-        Log.d("DozzieClose", "removeChatView chatView=${chatView != null}\n${Log.getStackTraceString(Throwable())}")
         chatView?.let { view ->
             if (::windowManager.isInitialized) {
                 try { windowManager.removeView(view) } catch (_: Exception) { /* not attached */ }
