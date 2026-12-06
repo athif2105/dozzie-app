@@ -1033,7 +1033,7 @@ class FloatingKoalaService : Service() {
         // Save immediately so the chat survives even if the reply fails
         val snapId     = chatId
         val snapThread = homeChat.thread
-        serviceScope.launch { historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis())) }
+        serviceScope.launch { historyStore.saveThread(snapId, snapThread, System.currentTimeMillis()) }
         launchHomeChatJob(question)
     }
 
@@ -1084,13 +1084,20 @@ class FloatingKoalaService : Service() {
     }
 
     internal fun editHomeChat(newText: String) {
+        val firstMsgEdit = homeChat.thread.filterIsInstance<ChatItem.UserMsg>().size == 1
         val (newState, question) = prepareEdit(homeChat, newText) ?: return
         val chatId = homeChat.chatId ?: java.util.UUID.randomUUID().toString()
         homeChat = newState.copy(chatId = chatId)
         val snapId     = chatId
         val snapThread = homeChat.thread
-        serviceScope.launch { historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis())) }
+        serviceScope.launch {
+            historyStore.saveThread(snapId, snapThread, System.currentTimeMillis(), resetTitleGenerated = firstMsgEdit)
+        }
         launchHomeChatJob(question)
+    }
+
+    internal fun renameHomeChat(id: String, title: String) {
+        serviceScope.launch { historyStore.rename(id, title) }
     }
 
     internal fun editFollowUp(newText: String) {
@@ -1157,7 +1164,7 @@ class FloatingKoalaService : Service() {
                         val snapId     = id
                         val snapThread = newChat.thread
                         serviceScope.launch {
-                            historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis()))
+                            historyStore.saveThread(snapId, snapThread, System.currentTimeMillis())
                         }
                     }
                 },
@@ -1391,6 +1398,7 @@ class FloatingKoalaService : Service() {
                         onNewHomeChat      = { startNewHomeChat() },
                         onLoadHomeChat     = { saved -> loadHomeChat(saved) },
                         onDeleteHomeChat   = { id -> deleteHomeChat(id) },
+                        onRenameHomeChat   = { id, title -> renameHomeChat(id, title) },
                     )
                 }
             }

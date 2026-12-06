@@ -145,8 +145,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Velocity
 import com.athif.dozzie.ui.theme.Fredoka
+import com.athif.dozzie.ui.theme.KoalaDark
 import com.athif.dozzie.ui.theme.KoalaPeach
 import com.athif.dozzie.ui.theme.Nunito
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.graphics.TransformOrigin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -1440,6 +1444,9 @@ internal fun ThinkingDots() {
     }
 }
 
+/** Visual variant for [ChatBubble]. [Sheet] = white result sheet style; [HomeGlass] = floating home chat. */
+internal enum class ChatBubbleStyle { Sheet, HomeGlass }
+
 @Composable
 internal fun ChatBubble(
     item:              ChatItem,
@@ -1459,7 +1466,38 @@ internal fun ChatBubble(
     onRate:            (Int, Rating) -> Unit = { _, _ -> },
     onEdit:            () -> Unit = {},
     nowMs:             Long = 0L,
+    style:             ChatBubbleStyle = ChatBubbleStyle.Sheet,
+    isCardOpen:        Boolean = false,
+    onToggleCard:      () -> Unit = {},
+    onCloseCard:       () -> Unit = {},
+    use24h:            Boolean = false,
 ) {
+    if (style == ChatBubbleStyle.HomeGlass) {
+        HomeGlassBubble(
+            item              = item,
+            petId             = petId,
+            chatSpeakingTtsId = chatSpeakingTtsId,
+            chatSpeakerHs     = chatSpeakerHs,
+            animEnabled       = animEnabled,
+            speaker           = speaker,
+            onRetryFollowUp   = onRetryFollowUp,
+            onSpeakBubble     = onSpeakBubble,
+            isLatestAssistant = isLatestAssistant,
+            isLatestUser      = isLatestUser,
+            inFlight          = inFlight,
+            cooldownActive    = cooldownActive,
+            onCopy            = onCopy,
+            onRegen           = onRegen,
+            onRate            = onRate,
+            onEdit            = onEdit,
+            nowMs             = nowMs,
+            isCardOpen        = isCardOpen,
+            onToggleCard      = onToggleCard,
+            onCloseCard       = onCloseCard,
+            use24h            = use24h,
+        )
+        return
+    }
     when (item) {
         is ChatItem.UserMsg -> {
             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -1661,6 +1699,321 @@ internal fun ChatBubble(
                                 ) { onRetryFollowUp(item.retryQuestion) },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+// ── HomeGlass bubble — home-chat variant (no avatar, white card, tap-reveal card) ──
+
+private val HomeGlassBubbleBg     = Color.White
+private val HomeGlassBubbleBorder = Color(0xFFEFEBE7)
+private val HomeGlassIconTint     = Color(0xFF8A94A0)
+
+@Composable
+private fun HomeGlassBubble(
+    item:              ChatItem,
+    petId:             String,
+    chatSpeakingTtsId: Int?,
+    chatSpeakerHs:     HighlightState?,
+    animEnabled:       Boolean,
+    speaker:           DozzieSpeaker?,
+    onRetryFollowUp:   (String) -> Unit,
+    onSpeakBubble:     (Int, String) -> Unit,
+    isLatestAssistant: Boolean,
+    isLatestUser:      Boolean,
+    inFlight:          Boolean,
+    cooldownActive:    Boolean,
+    onCopy:            (String) -> Unit,
+    onRegen:           () -> Unit,
+    onRate:            (Int, Rating) -> Unit,
+    onEdit:            () -> Unit,
+    nowMs:             Long,
+    isCardOpen:        Boolean,
+    onToggleCard:      () -> Unit,
+    onCloseCard:       () -> Unit,
+    use24h:            Boolean,
+) {
+    when (item) {
+        is ChatItem.UserMsg -> {
+            var localCopied by remember { mutableStateOf(false) }
+            LaunchedEffect(localCopied) { if (localCopied) { delay(1500L); localCopied = false; onCloseCard() } }
+            Column(
+                modifier            = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.80f)
+                        .wrapContentWidth(Alignment.End),
+                ) {
+                    Text(
+                        text       = item.text,
+                        color      = Color.White,
+                        fontSize   = 15.sp,
+                        fontFamily = Nunito,
+                        lineHeight  = 22.sp,
+                        softWrap    = true,
+                        modifier   = Modifier
+                            .background(
+                                if (isCardOpen) OrangeBorder.copy(alpha = 0.85f) else OrangeBorder,
+                                RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp),
+                            )
+                            .then(if (isCardOpen) Modifier.border(2.dp, OrangeBorder.copy(alpha = 0.5f), RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp)) else Modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication        = null,
+                            ) { onToggleCard() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+                // Tap card — appears below (or above when isLatestUser and near bottom)
+                AnimatedVisibility(
+                    visible = isCardOpen,
+                    enter   = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f), animationSpec = tween(140)),
+                    exit    = fadeOut(tween(100)),
+                ) {
+                    val dateLabel = formatMsgDateTime(item.createdAtMs, nowMs, use24h)
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .widthIn(min = 170.dp)
+                            .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White)
+                            .border(0.5.dp, Color(0x1A000000), RoundedCornerShape(14.dp)),
+                    ) {
+                        Column {
+                            if (dateLabel != null) {
+                                Text(
+                                    text       = dateLabel,
+                                    fontSize   = 12.sp,
+                                    fontFamily = Nunito,
+                                    color      = HomeGlassIconTint,
+                                    modifier   = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                )
+                                androidx.compose.material3.HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color     = Color(0x14000000),
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                // Copy button
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(topStart = if (dateLabel == null) 14.dp else 0.dp, bottomStart = 14.dp))
+                                        .background(Color(0xFFF5F6F8))
+                                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                            onCopy(item.text); localCopied = true
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector        = if (localCopied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                                            contentDescription = null,
+                                            tint               = HomeGlassIconTint,
+                                            modifier           = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text       = if (localCopied) "Copied" else "Copy",
+                                            fontSize   = 13.sp,
+                                            fontFamily = Nunito,
+                                            fontWeight = FontWeight.Medium,
+                                            color      = KoalaDark,
+                                        )
+                                    }
+                                }
+                                // Edit button (only on latest user, when not inFlight)
+                                if (isLatestUser && !inFlight) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.5.dp)
+                                            .heightIn(min = 44.dp)
+                                            .background(Color(0x14000000)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(topEnd = if (dateLabel == null) 14.dp else 0.dp, bottomEnd = 14.dp))
+                                            .background(Color(0xFFF5F6F8))
+                                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                                onCloseCard(); onEdit()
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector        = Icons.Outlined.Edit,
+                                                contentDescription = null,
+                                                tint               = HomeGlassIconTint,
+                                                modifier           = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text       = "Edit",
+                                                fontSize   = 13.sp,
+                                                fontFamily = Nunito,
+                                                fontWeight = FontWeight.Medium,
+                                                color      = KoalaDark,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is ChatItem.AssistantMsg -> {
+            val isSpeaking = chatSpeakingTtsId == item.ttsId
+            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
+                Box(
+                    modifier = Modifier
+                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .background(HomeGlassBubbleBg)
+                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    val hs = if (isSpeaking) chatSpeakerHs else null
+                    Text(
+                        text       = buildHighlightedSegment(item.text, 0, hs),
+                        fontSize   = 15.sp,
+                        fontFamily = Nunito,
+                        lineHeight  = 22.sp,
+                        color      = KoalaDark,
+                    )
+                }
+                // Action row — aligned to bubble left edge
+                Row(
+                    modifier = Modifier.padding(start = 2.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    var copied by remember { mutableStateOf(false) }
+                    LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
+                    ActionIconButton(
+                        icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = if (copied) "Copied" else "Copy",
+                        tint               = HomeGlassIconTint,
+                        onClick            = { onCopy(item.text); copied = true },
+                    )
+                    if (speaker != null) {
+                        ActionIconButton(
+                            icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
+                                                 else Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
+                            tint               = if (isSpeaking) OrangeBorder else HomeGlassIconTint,
+                            onClick            = { onSpeakBubble(item.ttsId, item.text) },
+                        )
+                    }
+                    ActionIconButton(
+                        icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
+                                             else Icons.Outlined.ThumbUp,
+                        contentDescription = "Thumbs up",
+                        tint               = if (item.rating == Rating.UP) OrangeBorder else HomeGlassIconTint,
+                        onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
+                    )
+                    ActionIconButton(
+                        icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
+                                             else Icons.Outlined.ThumbDown,
+                        contentDescription = "Thumbs down",
+                        tint               = if (item.rating == Rating.DOWN) OrangeBorder else HomeGlassIconTint,
+                        onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
+                    )
+                    if (isLatestAssistant && !inFlight && !cooldownActive) {
+                        ActionIconButton(
+                            icon               = Icons.Outlined.Refresh,
+                            contentDescription = "Regenerate",
+                            tint               = HomeGlassIconTint,
+                            onClick            = onRegen,
+                        )
+                    }
+                    if (nowMs > 0L && item.createdAtMs > 0L) {
+                        Text(
+                            text       = replyAgeLabel(item.createdAtMs, nowMs),
+                            fontSize   = 11.sp,
+                            fontFamily = Nunito,
+                            color      = HomeGlassIconTint.copy(alpha = 0.7f),
+                            maxLines   = 1,
+                            modifier   = Modifier.padding(start = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        is ChatItem.Thinking -> {
+            var showStillThinking by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { delay(8_000L); showStillThinking = true }
+            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
+                Box(
+                    modifier = Modifier
+                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .background(HomeGlassBubbleBg)
+                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Column {
+                        if (animEnabled) ThinkingDots()
+                        else Text("…", fontSize = 15.sp, fontFamily = Nunito, color = HomeGlassIconTint)
+                        Text(
+                            text       = "Still thinking, this can take a moment.",
+                            fontSize   = 12.sp,
+                            fontFamily = Nunito,
+                            color      = HomeGlassIconTint,
+                            modifier   = Modifier.alpha(if (showStillThinking) 1f else 0f),
+                        )
+                    }
+                }
+            }
+        }
+        is ChatItem.ErrorMsg -> {
+            val errorText = when (item.kind) {
+                is FollowUpErrorKind.Cooldown   -> "Give me a second…"
+                is FollowUpErrorKind.DailyLimit -> "You've used today's questions. Come back tomorrow."
+                is FollowUpErrorKind.NoNetwork  -> "I can't connect. Check your internet and try again?"
+                is FollowUpErrorKind.Slow       -> "Dozzie is taking too long. Try again?"
+                is FollowUpErrorKind.Busy       -> "Dozzie's brain is busy right now. Try again?"
+            }
+            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
+                Box(
+                    modifier = Modifier
+                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .background(HomeGlassBubbleBg)
+                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text       = errorText,
+                        color      = HomeGlassIconTint,
+                        fontSize   = 14.sp,
+                        fontFamily = Nunito,
+                        lineHeight  = 20.sp,
+                    )
+                }
+                if (item.retryQuestion != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text       = "Retry",
+                        color      = OrangeBorder,
+                        fontSize   = 13.sp,
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier   = Modifier
+                            .padding(start = 6.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication        = null,
+                            ) { onRetryFollowUp(item.retryQuestion) },
+                    )
                 }
             }
         }

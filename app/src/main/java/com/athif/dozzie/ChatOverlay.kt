@@ -68,7 +68,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.Icon
@@ -202,10 +208,11 @@ internal fun DozzieChatOverlay(
     onRegenHomeChat: () -> Unit = {},
     onRateHomeChat:  (Int, Rating) -> Unit = { _, _ -> },
     onEditHomeChat:  (String) -> Unit = {},
-    savedChats:      kotlinx.coroutines.flow.StateFlow<List<SavedChat>>? = null,
-    onNewHomeChat:   () -> Unit = {},
-    onLoadHomeChat:  (SavedChat) -> Unit = {},
+    savedChats:       kotlinx.coroutines.flow.StateFlow<List<SavedChat>>? = null,
+    onNewHomeChat:    () -> Unit = {},
+    onLoadHomeChat:   (SavedChat) -> Unit = {},
     onDeleteHomeChat: (String) -> Unit = {},
+    onRenameHomeChat: (String, String) -> Unit = { _, _ -> },
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
@@ -233,6 +240,9 @@ internal fun DozzieChatOverlay(
         }
         var editingHomeChat by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(homeChatChatId) { editingHomeChat = null }
+        var openCardIdx by remember { mutableStateOf<Int?>(null) }
+        // Close tap-card whenever the chat context changes
+        LaunchedEffect(homeChatChatId, homeChatInFlight) { openCardIdx = null }
         var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit) { while (true) { delay(30_000L); nowMs = System.currentTimeMillis() } }
         val clipboard = LocalClipboardManager.current
@@ -265,6 +275,15 @@ internal fun DozzieChatOverlay(
             exit    = fadeOut(tween(240, easing = FastOutSlowInEasing)),
         ) {
             ChatBackdrop(ChatBackdropMode.FakeFrost)
+        }
+
+        // White wash — extra opacity when a thread is active so text pops over the glass
+        AnimatedVisibility(
+            visible = visible && homeChatThread.isNotEmpty(),
+            enter   = fadeIn(tween(220)),
+            exit    = fadeOut(tween(220)),
+        ) {
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xEBFFFFFF)))
         }
 
         // Greeting — fades in just after the frost lands; crossfades out when
@@ -338,7 +357,7 @@ internal fun DozzieChatOverlay(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication        = null,
-                    ) { showHistory = true },
+                    ) { openCardIdx = null; showHistory = true },
                 contentAlignment = Alignment.Center,
             ) {
                 // Show-sidebar icon — panel outline + divider + right chevron
@@ -458,9 +477,23 @@ internal fun DozzieChatOverlay(
                     androidx.compose.foundation.lazy.LazyColumn(
                         state          = lazyState,
                         reverseLayout  = true,
-                        modifier       = Modifier.fillMaxWidth(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                        modifier       = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        0f    to Color.Transparent,
+                                        0.07f to Color.Black,
+                                        0.93f to Color.Black,
+                                        1f    to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                     ) {
                         items(
                             count = homeChatThread.size,
@@ -504,6 +537,10 @@ internal fun DozzieChatOverlay(
                                     if (item is ChatItem.UserMsg) editingHomeChat = item.text
                                 },
                                 nowMs             = nowMs,
+                                style             = ChatBubbleStyle.HomeGlass,
+                                isCardOpen        = openCardIdx == originalIdx,
+                                onToggleCard      = { openCardIdx = if (openCardIdx == originalIdx) null else originalIdx },
+                                onCloseCard       = { openCardIdx = null },
                             )
                         }
                     }
@@ -598,6 +635,7 @@ internal fun DozzieChatOverlay(
                     cooldownActive = homeChatCooldown,
                     editingText    = editingHomeChat,
                     onSend         = { q ->
+                        openCardIdx = null
                         if (editingHomeChat != null) {
                             onEditHomeChat(q)
                             editingHomeChat = null
@@ -605,7 +643,7 @@ internal fun DozzieChatOverlay(
                             onSendHomeChat(q)
                         }
                     },
-                    onStop         = onStopHomeChat,
+                    onStop         = { openCardIdx = null; onStopHomeChat() },
                     onCancelEdit   = { editingHomeChat = null },
                 )
             }
@@ -647,6 +685,7 @@ internal fun DozzieChatOverlay(
                 onNewChat     = { keyboardController?.hide(); showHistory = false; onNewHomeChat() },
                 onLoadChat    = { saved -> keyboardController?.hide(); showHistory = false; onLoadHomeChat(saved) },
                 onDeleteChat  = { id -> onDeleteHomeChat(id) },
+                onRenameChat  = { id, title -> onRenameHomeChat(id, title) },
                 onClose       = { showHistory = false },
                 modifier      = Modifier
                     .align(Alignment.CenterStart)
@@ -736,15 +775,18 @@ internal fun DozzieChatOverlay(
 // Lists saved conversations. Storage lands with the chatbox step — until then
 // the drawer shows its empty state.
 
+private val DrawerActiveColor = Color(0xFFFFF1EC)  // coral tint for active chat row
+
 @Composable
 private fun ChatsDrawer(
-    savedChats:   List<SavedChat>  = emptyList(),
-    activeChatId: String?          = null,
-    onNewChat:    () -> Unit       = {},
+    savedChats:   List<SavedChat>     = emptyList(),
+    activeChatId: String?             = null,
+    onNewChat:    () -> Unit          = {},
     onLoadChat:   (SavedChat) -> Unit = {},
-    onDeleteChat: (String) -> Unit = {},
+    onDeleteChat: (String) -> Unit    = {},
+    onRenameChat: (String, String) -> Unit = { _, _ -> },
     onClose:      () -> Unit,
-    modifier:     Modifier         = Modifier,
+    modifier:     Modifier            = Modifier,
 ) {
     var searchText by remember { mutableStateOf("") }
     val context     = LocalContext.current
@@ -754,7 +796,13 @@ private fun ChatsDrawer(
 
     val now      = remember { System.currentTimeMillis() }
     val filtered = remember(savedChats, searchText) { filterByTitle(savedChats, searchText) }
+    val groups   = remember(filtered, now) { groupChatsByDate(filtered, now) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+    // Rename dialog state
+    var renameDialogId   by remember { mutableStateOf<String?>(null) }
+    var renameDialogText by remember { mutableStateOf("") }
+    // Per-row three-dots menu state
+    var menuOpenId by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -912,11 +960,11 @@ private fun ChatsDrawer(
                     }
                     Spacer(Modifier.height(26.dp))
                     Text(
-                        text       = "No chats yet",
+                        text       = "No chats yet. Say hi to Dozzie.",
                         fontFamily = Nunito,
-                        fontWeight = FontWeight.Bold,
-                        fontSize   = 18.sp,
-                        color      = KoalaDark,
+                        fontWeight = FontWeight.Medium,
+                        fontSize   = 15.sp,
+                        color      = MutedText,
                     )
                 }
             } else {
@@ -924,123 +972,229 @@ private fun ChatsDrawer(
                     modifier          = Modifier.fillMaxSize(),
                     contentPadding    = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
                 ) {
-                    items(
-                        count = filtered.size,
-                        key   = { i -> filtered[i].id },
-                    ) { i ->
-                        val chat      = filtered[i]
-                        val isActive  = chat.id == activeChatId
-                        val isPending = chat.id == pendingDeleteId
+                    groups.forEach { group ->
+                        item(key = "header_${group.label}") {
+                            Text(
+                                text       = group.label,
+                                fontFamily = Nunito,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize   = 11.sp,
+                                color      = MutedText.copy(alpha = 0.6f),
+                                modifier   = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(
+                            count = group.chats.size,
+                            key   = { i -> group.chats[i].id },
+                        ) { i ->
+                            val chat      = group.chats[i]
+                            val isActive  = chat.id == activeChatId
+                            val isPending = chat.id == pendingDeleteId
 
-                        if (isPending) {
-                            // Inline delete confirmation row
-                            Row(
-                                modifier          = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .background(Color(0xFFFFF0EE))
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text       = "Delete this chat?",
-                                    fontFamily = Nunito,
-                                    fontSize   = 14.sp,
-                                    color      = KoalaDark,
-                                    modifier   = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text     = "Cancel",
-                                    fontFamily = Nunito,
-                                    fontSize = 13.sp,
-                                    color    = MutedText,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication        = null,
-                                        ) { pendingDeleteId = null }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text     = "Delete",
-                                    fontFamily = Nunito,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color    = Color(0xFFE05252),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication        = null,
-                                        ) { pendingDeleteId = null; onDeleteChat(chat.id) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier          = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .background(if (isActive) KoalaPeach.copy(alpha = 0.12f) else Color.Transparent)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication        = null,
-                                    ) { onLoadChat(chat) }
-                                    .padding(start = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            if (isPending) {
+                                Row(
+                                    modifier          = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .background(Color(0xFFFFF0EE))
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        text       = chat.title.ifBlank { "Untitled" },
+                                        text       = "Delete this chat?",
                                         fontFamily = Nunito,
-                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                                         fontSize   = 14.sp,
                                         color      = KoalaDark,
-                                        maxLines   = 1,
-                                        overflow   = TextOverflow.Ellipsis,
+                                        modifier   = Modifier.weight(1f),
                                     )
-                                    Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text       = relativeLabel(chat.updatedAt, now),
+                                        text     = "Cancel",
                                         fontFamily = Nunito,
-                                        fontSize   = 12.sp,
-                                        color      = MutedText,
+                                        fontSize = 13.sp,
+                                        color    = MutedText,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication        = null,
+                                            ) { pendingDeleteId = null }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text     = "Delete",
+                                        fontFamily = Nunito,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color    = Color(0xFFE05252),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication        = null,
+                                            ) { pendingDeleteId = null; onDeleteChat(chat.id) }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
                                     )
                                 }
-                                // Trash icon
+                            } else {
                                 Box(
-                                    modifier         = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication        = null,
-                                        ) { pendingDeleteId = chat.id },
-                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = if (isActive) 8.dp else 0.dp)
+                                        .clip(if (isActive) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp))
+                                        .background(if (isActive) DrawerActiveColor else Color.Transparent),
                                 ) {
-                                    Icon(
-                                        imageVector        = Icons.Outlined.Delete,
-                                        contentDescription = "Delete chat",
-                                        tint               = MutedText.copy(alpha = 0.5f),
-                                        modifier           = Modifier.size(18.dp),
-                                    )
+                                    Row(
+                                        modifier          = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication        = null,
+                                            ) { onLoadChat(chat) }
+                                            .padding(start = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text       = chat.title.ifBlank { "Untitled" },
+                                            fontFamily = Nunito,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize   = 15.sp,
+                                            color      = KoalaDark,
+                                            maxLines   = 1,
+                                            overflow   = TextOverflow.Ellipsis,
+                                            modifier   = Modifier.weight(1f).padding(vertical = 8.dp),
+                                        )
+                                        // Three-dots menu
+                                        Box {
+                                            Box(
+                                                modifier         = Modifier
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication        = null,
+                                                    ) { menuOpenId = chat.id },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector        = Icons.Filled.MoreVert,
+                                                    contentDescription = "More options",
+                                                    tint               = MutedText.copy(alpha = 0.5f),
+                                                    modifier           = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded         = menuOpenId == chat.id,
+                                                onDismissRequest = { menuOpenId = null },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text    = { Text("Rename", fontFamily = Nunito) },
+                                                    onClick = {
+                                                        menuOpenId       = null
+                                                        renameDialogId   = chat.id
+                                                        renameDialogText = chat.title
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text    = { Text("Delete", fontFamily = Nunito, color = Color(0xFFE05252)) },
+                                                    onClick = { menuOpenId = null; pendingDeleteId = chat.id },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        // Divider between rows
-                        if (i < filtered.size - 1) {
-                            androidx.compose.material3.HorizontalDivider(
-                                modifier  = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color     = Color(0x14000000),
+                    }
+                }
+            }
+        }
+
+        // ── In-tree rename dialog ─────────────────────────────────────────────
+        if (renameDialogId != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x59000000))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                    ) { renameDialogId = null },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .shadow(12.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                ) {
+                    Column {
+                        Text(
+                            text       = "Rename chat",
+                            fontFamily = Nunito,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize   = 16.sp,
+                            color      = KoalaDark,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        BasicTextField(
+                            value         = renameDialogText,
+                            onValueChange = { if (it.length <= 40) renameDialogText = it },
+                            singleLine    = true,
+                            textStyle     = TextStyle(fontFamily = Nunito, fontSize = 15.sp, color = KoalaDark),
+                            cursorBrush   = SolidColor(WordOrange),
+                            modifier      = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFFEFEBE7), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                            Text(
+                                text     = "Cancel",
+                                fontFamily = Nunito,
+                                fontSize = 14.sp,
+                                color    = MutedText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                    ) { renameDialogId = null }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            val validTitle = validateRename(renameDialogText)
+                            Text(
+                                text     = "Save",
+                                fontFamily = Nunito,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color    = if (validTitle != null) WordOrange else MutedText.copy(alpha = 0.4f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                        enabled           = validTitle != null,
+                                    ) {
+                                        val id = renameDialogId ?: return@clickable
+                                        validTitle?.let { onRenameChat(id, it) }
+                                        renameDialogId = null
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
                     }
                 }
             }
         }
+        // ── End rename dialog ─────────────────────────────────────────────────
 
         // ── Bottom: Profile + New Chat ────────────────────────────────────────
         Row(
@@ -1323,7 +1477,7 @@ private fun ChatInputBar(
                     value           = text,
                     onValueChange   = { text = it },
                     maxLines        = 5,
-                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 15.sp, color = KoalaDark),
                     cursorBrush     = SolidColor(WordOrange),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { trySend() }),
@@ -1337,7 +1491,7 @@ private fun ChatInputBar(
                                 Text(
                                     text       = "Ask anything…",
                                     fontFamily = Nunito,
-                                    fontSize   = 16.sp,
+                                    fontSize   = 15.sp,
                                     color      = MutedText.copy(alpha = 0.55f),
                                 )
                             }
@@ -1430,7 +1584,7 @@ private fun QuickActionsRow(
                     text       = action.label,
                     fontFamily = Nunito,
                     fontWeight = FontWeight.Bold,
-                    fontSize   = 13.sp,
+                    fontSize   = 14.sp,
                     color      = KoalaDark,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis,

@@ -15,7 +15,10 @@ enum class Rating { NONE, UP, DOWN }
 // ── Chat item types ───────────────────────────────────────────────────────────
 
 sealed class ChatItem {
-    data class UserMsg(val text: String) : ChatItem()
+    data class UserMsg(
+        val text:        String,
+        val createdAtMs: Long = System.currentTimeMillis(),
+    ) : ChatItem()
     data class AssistantMsg(
         val text:        String,
         val ttsId:       Int,

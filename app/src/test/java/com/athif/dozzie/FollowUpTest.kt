@@ -154,9 +154,10 @@ class FollowUpTest {
     @Test fun `Thinking object equality`() {
         @Suppress("ReplaceCallWithComparison")
         assertTrue(ChatItem.Thinking.equals(ChatItem.Thinking))
+        // Use a fixed timestamp so the data-class equality is deterministic
         assertEquals(
-            listOf(ChatItem.UserMsg("x"), ChatItem.Thinking),
-            listOf(ChatItem.UserMsg("x"), ChatItem.Thinking),
+            listOf(ChatItem.UserMsg("x", createdAtMs = 0L), ChatItem.Thinking),
+            listOf(ChatItem.UserMsg("x", createdAtMs = 0L), ChatItem.Thinking),
         )
     }
 

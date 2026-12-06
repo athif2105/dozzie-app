@@ -250,4 +250,152 @@ class ChatHistoryStoreTest {
         assertEquals(1, store.chats.value.size)
         assertEquals("New", store.chats.value[0].title)
     }
+
+    // ── groupChatsByDate ──────────────────────────────────────────────────────
+
+    @Test
+    fun `groupChatsByDate puts today's chat in Today group`() {
+        val now  = 1733443200000L  // 2024-12-06 00:00 UTC
+        val chat = SavedChat("1", "T", now + 3600_000L, emptyList())  // same day
+        val groups = groupChatsByDate(listOf(chat), now, utc)
+        assertEquals(1, groups.size)
+        assertEquals("Today", groups[0].label)
+    }
+
+    @Test
+    fun `groupChatsByDate puts yesterday's chat in Yesterday group`() {
+        val now       = 1733443200000L + 86400_000L  // 2024-12-07
+        val yesterday = 1733443200000L + 3600_000L   // 2024-12-06 01:00 UTC
+        val chat = SavedChat("1", "T", yesterday, emptyList())
+        val groups = groupChatsByDate(listOf(chat), now, utc)
+        assertEquals(1, groups.size)
+        assertEquals("Yesterday", groups[0].label)
+    }
+
+    @Test
+    fun `groupChatsByDate puts 3-day-old chat in Previous 7 days`() {
+        val now  = 1733443200000L + 86400_000L * 3L  // 3 days after base
+        val old  = 1733443200000L                    // base day
+        val chat = SavedChat("1", "T", old, emptyList())
+        val groups = groupChatsByDate(listOf(chat), now, utc)
+        assertEquals(1, groups.size)
+        assertEquals("Previous 7 days", groups[0].label)
+    }
+
+    @Test
+    fun `groupChatsByDate puts 10-day-old chat in Older`() {
+        val now  = 1733443200000L + 86400_000L * 10L
+        val old  = 1733443200000L
+        val chat = SavedChat("1", "T", old, emptyList())
+        val groups = groupChatsByDate(listOf(chat), now, utc)
+        assertEquals(1, groups.size)
+        assertEquals("Older", groups[0].label)
+    }
+
+    @Test
+    fun `groupChatsByDate empty groups are omitted`() {
+        val groups = groupChatsByDate(emptyList(), 1733443200000L, utc)
+        assertEquals(0, groups.size)
+    }
+
+    @Test
+    fun `groupChatsByDate chats within group are newest first`() {
+        val base = 1733443200000L
+        val c1 = SavedChat("1", "A", base + 1000L,  emptyList())
+        val c2 = SavedChat("2", "B", base + 2000L,  emptyList())
+        val groups = groupChatsByDate(listOf(c1, c2), base + 86400_000L - 1L, utc)
+        assertEquals("Today", groups[0].label)
+        assertEquals("2", groups[0].chats[0].id)
+    }
+
+    // ── formatMsgDateTime ─────────────────────────────────────────────────────
+
+    @Test
+    fun `formatMsgDateTime returns null for zero timestamp`() {
+        assertEquals(null, formatMsgDateTime(0L, 1733443200000L, false, utc))
+    }
+
+    @Test
+    fun `formatMsgDateTime formats AM time correctly same year`() {
+        // 2024-12-06 09:32 UTC = 1733443200000 + 9*3600*1000 + 32*60*1000
+        val ts    = 1733443200000L + 9L * 3600_000L + 32L * 60_000L  // 2024-12-06 09:32 UTC
+        val nowMs = ts
+        val result = formatMsgDateTime(ts, nowMs, use24h = false, tz = utc)
+        // Should be "6 Dec, 9:32 AM"
+        assertTrue("expected '6 Dec' in $result", result!!.contains("6 Dec"))
+        assertTrue("expected '9:32 AM' in $result", result.contains("9:32 AM"))
+    }
+
+    @Test
+    fun `formatMsgDateTime formats 24h time correctly`() {
+        val ts    = 1733443200000L + 9L * 3600_000L + 32L * 60_000L  // 2024-12-06 09:32 UTC
+        val nowMs = ts
+        val result = formatMsgDateTime(ts, nowMs, use24h = true, tz = utc)
+        assertTrue("expected '9:32' in $result", result!!.contains("9:32"))
+        assertTrue("no AM/PM in 24h", !result.contains("AM") && !result.contains("PM"))
+    }
+
+    @Test
+    fun `formatMsgDateTime includes year for different year`() {
+        val ts    = 1704067200000L  // 2024-01-01 UTC
+        val nowMs = 1735689600000L  // 2025-01-01 UTC
+        val result = formatMsgDateTime(ts, nowMs, use24h = false, tz = utc)
+        assertTrue("expected year 2024 in $result", result!!.contains("2024"))
+    }
+
+    // ── validateRename ────────────────────────────────────────────────────────
+
+    @Test
+    fun `validateRename returns null for blank input`() {
+        assertEquals(null, validateRename(""))
+        assertEquals(null, validateRename("   "))
+    }
+
+    @Test
+    fun `validateRename trims and returns for valid input`() {
+        assertEquals("Hello", validateRename("  Hello  "))
+    }
+
+    @Test
+    fun `validateRename caps at 40 chars`() {
+        val long = "A".repeat(50)
+        val result = validateRename(long)!!
+        assertEquals(40, result.length)
+    }
+
+    // ── saveThread title preservation ─────────────────────────────────────────
+
+    @Test
+    fun `saveThread preserves manual title on subsequent saves`() = runBlocking {
+        val store  = makeStore()
+        val thread = listOf(ChatItem.UserMsg("hello", createdAtMs = 0L))
+        store.saveThread("id1", thread, 100L)
+        store.rename("id1", "My Custom Title")
+        // simulate another send that would normally update the title
+        val thread2 = listOf(ChatItem.UserMsg("hello", 0L), ChatItem.AssistantMsg("hi", 1))
+        store.saveThread("id1", thread2, 200L)
+        assertEquals("My Custom Title", store.chats.value.find { it.id == "id1" }?.title)
+        assertEquals(true, store.chats.value.find { it.id == "id1" }?.titleManual)
+    }
+
+    @Test
+    fun `saveThread with resetTitleGenerated clears titleGenerated`() = runBlocking {
+        val store  = makeStore()
+        val thread = listOf(ChatItem.UserMsg("hello", 0L))
+        store.saveThread("id1", thread, 100L)
+        store.applyGeneratedTitle("id1", "AI Title")
+        assertEquals(true, store.chats.value.find { it.id == "id1" }?.titleGenerated)
+        // Now edit first message — should reset titleGenerated
+        val thread2 = listOf(ChatItem.UserMsg("edited", 0L))
+        store.saveThread("id1", thread2, 200L, resetTitleGenerated = true)
+        assertEquals(false, store.chats.value.find { it.id == "id1" }?.titleGenerated)
+    }
+
+    @Test
+    fun `old JSON without new fields loads with defaults`() {
+        val chat = SavedChat("id", "T", 0L, emptyList())
+        // Defaults: titleManual = false, titleGenerated = false
+        assertEquals(false, chat.titleManual)
+        assertEquals(false, chat.titleGenerated)
+    }
 }
