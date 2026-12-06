@@ -61,3 +61,19 @@ interface FollowUpApiService {
     @POST("ask/followup")
     suspend fun followUp(@Body request: FollowUpRequest): FollowUpResponse
 }
+
+// ── Title request / response ──────────────────────────────────────────────────
+
+data class TitleRequest(
+    @SerializedName("question") val question: String,
+    @SerializedName("reply")    val reply:    String,
+)
+
+data class TitleResponse(
+    @SerializedName("title") val title: String,
+)
+
+interface TitleApiService {
+    @POST("ask/title")
+    suspend fun generateTitle(@Body request: TitleRequest): TitleResponse
+}

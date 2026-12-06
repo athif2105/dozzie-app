@@ -398,4 +398,52 @@ class ChatHistoryStoreTest {
         assertEquals(false, chat.titleManual)
         assertEquals(false, chat.titleGenerated)
     }
+
+    // ── applyGeneratedTitle ───────────────────────────────────────────────────
+
+    @Test
+    fun `applyGeneratedTitle sets title and titleGenerated`() = runBlocking {
+        val store  = makeStore()
+        store.saveThread("id1", listOf(ChatItem.UserMsg("hello", 0L)), 100L)
+        store.applyGeneratedTitle("id1", "AI Title")
+        val chat = store.chats.value.find { it.id == "id1" }!!
+        assertEquals("AI Title", chat.title)
+        assertEquals(true, chat.titleGenerated)
+    }
+
+    @Test
+    fun `applyGeneratedTitle does not overwrite manual title`() = runBlocking {
+        val store  = makeStore()
+        store.saveThread("id1", listOf(ChatItem.UserMsg("hello", 0L)), 100L)
+        store.rename("id1", "My Title")
+        store.applyGeneratedTitle("id1", "AI Title")
+        val chat = store.chats.value.find { it.id == "id1" }!!
+        assertEquals("My Title", chat.title)
+        assertEquals(true, chat.titleManual)
+    }
+
+    @Test
+    fun `applyGeneratedTitle trims and caps at 40 chars`() = runBlocking {
+        val store  = makeStore()
+        store.saveThread("id1", listOf(ChatItem.UserMsg("hello", 0L)), 100L)
+        val long = "A".repeat(50)
+        store.applyGeneratedTitle("id1", "  $long  ")
+        val chat = store.chats.value.find { it.id == "id1" }!!
+        assertEquals(40, chat.title.length)
+    }
+
+    @Test
+    fun `applyGeneratedTitle no-ops when id not found`() = runBlocking {
+        val store = makeStore()
+        val result = store.applyGeneratedTitle("nonexistent", "Title")
+        assertEquals(false, result)
+    }
+
+    @Test
+    fun `applyGeneratedTitle no-ops for blank title`() = runBlocking {
+        val store  = makeStore()
+        store.saveThread("id1", listOf(ChatItem.UserMsg("hello", 0L)), 100L)
+        val result = store.applyGeneratedTitle("id1", "   ")
+        assertEquals(false, result)
+    }
 }

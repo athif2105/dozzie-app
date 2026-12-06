@@ -309,6 +309,7 @@ class ChatHistoryStore(
     suspend fun applyGeneratedTitle(id: String, title: String): Boolean {
         val trimmed = title.trim().take(40)
         if (trimmed.isBlank()) return false
+        var applied = false
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 ensureLoadedLocked()
@@ -316,11 +317,12 @@ class ChatHistoryStore(
                 if (idx >= 0 && !_chats[idx].titleManual) {
                     _chats[idx] = _chats[idx].copy(title = trimmed, titleGenerated = true)
                     writeLocked()
+                    applied = true
                 }
             }
             _flow.value = _chats.toList()
         }
-        return true
+        return applied
     }
 
     /** Delete a chat by id. */

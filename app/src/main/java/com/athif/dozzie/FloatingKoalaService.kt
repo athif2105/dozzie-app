@@ -170,9 +170,11 @@ class FloatingKoalaService : Service() {
 
     // ── Follow-up chat state ──────────────────────────────────────────────────
     private val followUpRepository: FollowUpRepository by lazy { FollowUpRepository.create(this) }
+    private val titleRepository:    TitleRepository    by lazy { TitleRepository.create(this) }
     private var followUpJob: kotlinx.coroutines.Job? = null
     private var followUpGen = 0
     private var nextTtsId = 1  // unique gen for each AssistantMsg TTS (shared across both chat flows)
+    private var titleGenDisabledForSession = false  // set true on 429 to suppress for rest of session
 
     // ── Home chat state ───────────────────────────────────────────────────────
     var homeChat by mutableStateOf(ChatState())
@@ -1090,6 +1092,7 @@ class FloatingKoalaService : Service() {
         homeChat = newState.copy(chatId = chatId)
         val snapId     = chatId
         val snapThread = homeChat.thread
+        if (firstMsgEdit) titleAttempts.remove(chatId)  // allow regeneration after edit
         serviceScope.launch {
             historyStore.saveThread(snapId, snapThread, System.currentTimeMillis(), resetTitleGenerated = firstMsgEdit)
         }
@@ -1098,6 +1101,39 @@ class FloatingKoalaService : Service() {
 
     internal fun renameHomeChat(id: String, title: String) {
         serviceScope.launch { historyStore.rename(id, title) }
+    }
+
+    private val titleAttempts = mutableMapOf<String, Int>()  // chatId → attempt count
+
+    /**
+     * Fire-and-forget title generation.
+     * Guards: session-wide 429 disable, titleManual, titleGenerated, stale chat,
+     * max 2 attempts, requires at least 1 user + 1 assistant message.
+     */
+    private fun maybeGenerateTitle(id: String, chat: ChatState) {
+        if (titleGenDisabledForSession) return
+        val existing = historyStore.chats.value.find { it.id == id }
+        if (existing?.titleManual == true || existing?.titleGenerated == true) return
+        val attempts = titleAttempts.getOrDefault(id, 0)
+        if (attempts >= 2) return
+        // Need at least first user message and first assistant reply
+        val firstUser = chat.thread.filterIsInstance<ChatItem.UserMsg>().firstOrNull() ?: return
+        val firstAsst = chat.thread.filterIsInstance<ChatItem.AssistantMsg>().firstOrNull() ?: return
+        titleAttempts[id] = attempts + 1
+        serviceScope.launch {
+            val outcome = titleRepository.generateTitle(firstUser.text, firstAsst.text)
+            when (outcome) {
+                is TitleOutcome.Success -> {
+                    // Stale-result guard: only apply if chat still exists and not manually renamed
+                    val current = historyStore.chats.value.find { it.id == id }
+                    if (current != null && !current.titleManual) {
+                        historyStore.applyGeneratedTitle(id, outcome.title)
+                    }
+                }
+                is TitleOutcome.Failure.RateLimited -> titleGenDisabledForSession = true
+                is TitleOutcome.Failure.Skipped     -> { /* will retry up to max 2 */ }
+            }
+        }
     }
 
     internal fun editFollowUp(newText: String) {
@@ -1166,6 +1202,8 @@ class FloatingKoalaService : Service() {
                         serviceScope.launch {
                             historyStore.saveThread(snapId, snapThread, System.currentTimeMillis())
                         }
+                        // AI title generation: only after first reply, when no title yet
+                        maybeGenerateTitle(id, newChat)
                     }
                 },
                 onSessionExpired  = { closeChat(); SessionManager.notifySessionExpired() },
