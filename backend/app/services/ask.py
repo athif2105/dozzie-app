@@ -306,6 +306,101 @@ async def call_ilmu(
     return result
 
 
+def detect_script(text: str) -> str:
+    """Return the dominant Unicode script of *text*.
+
+    Returns one of: 'latin', 'tamil', 'devanagari', 'arabic', 'other'.
+    Counts only letter-like code points; ignores spaces, digits and punctuation.
+    A script wins if it accounts for more than 30 % of counted characters.
+    """
+    counts: dict[str, int] = {"latin": 0, "tamil": 0, "devanagari": 0, "arabic": 0}
+    for ch in text:
+        cp = ord(ch)
+        if 0x0041 <= cp <= 0x024F:          # Basic Latin … Latin Extended-B
+            counts["latin"] += 1
+        elif 0x0B80 <= cp <= 0x0BFF:        # Tamil
+            counts["tamil"] += 1
+        elif 0x0900 <= cp <= 0x097F:        # Devanagari
+            counts["devanagari"] += 1
+        elif 0x0600 <= cp <= 0x06FF:        # Arabic / Urdu
+            counts["arabic"] += 1
+    total = sum(counts.values())
+    if total == 0:
+        return "other"
+    dominant = max(counts, key=lambda k: counts[k])
+    return dominant if counts[dominant] / total > 0.30 else "other"
+
+
+def _lang_instruction(script: str) -> str:
+    if script == "latin":
+        return "The user is writing in English/Latin script. Reply in English."
+    if script in ("tamil", "devanagari", "arabic"):
+        return "Reply in the same language and script as the user's message."
+    return "Reply in the same language and script as the user's message."
+
+
+def _followup_system_prompt(question: str, context: dict) -> str:
+    today = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d")
+    script = detect_script(question)
+    lang_instr = _lang_instruction(script)
+    has_context = any(context.get(k) for k in ("original", "english", "meaning", "language"))
+
+    # Context block — only included when there is actual screen content
+    if has_context:
+        ctx_lines = []
+        if context.get("original"):
+            ctx_lines.append(f"Original text: {context['original']}")
+        if context.get("english"):
+            ctx_lines.append(f"English: {context['english']}")
+        if context.get("meaning"):
+            ctx_lines.append(f"Meaning: {context['meaning']}")
+        if context.get("language"):
+            ctx_lines.append(f"Language: {context['language']}")
+        ctx_block = "\n\nContext from the user's screen:\n" + "\n".join(ctx_lines)
+        ctx_block += "\nRefer to this only when the user's question is about it."
+        hi_bro_reply = "Hey! Want me to explain anything on your screen?"
+    else:
+        ctx_block = ""
+        hi_bro_reply = "Hey! What's up?"
+
+    return (
+        f"You are Dozzie, a small warm pet companion who lives on the user's phone."
+        f" Today is {today} (Asia/Kuala_Lumpur).\n\n"
+        f"LANGUAGE: {lang_instr}"
+        " If the user asks to switch language (e.g. 'speak English', 'in Hindi'), do so immediately and keep it.\n\n"
+        "REPLY STYLE:\n"
+        "- Answer first, no filler openers ('Great question!', 'Sure!', 'Of course!').\n"
+        "- Plain everyday words, short sentences.\n"
+        "- Default 1-3 short sentences; never more than 5 unless the user explicitly asks for detail.\n"
+        "- If the user is annoyed or swears, say a short 'fair enough' and fix the issue; don't over-apologise.\n"
+        "- Light humour is fine, but sparingly; at most one emoji per reply, often none.\n"
+        "- Do not start consecutive replies the same way.\n\n"
+        "NEVER REPEAT: Do not restate the original text, translation or meaning from context unless the user asks."
+        " Answer only the new question. Do not repeat anything that history already answered.\n\n"
+        "LIVE FACTS: You cannot browse the internet."
+        " For anything that changes over time (rankings, prices, scores, news, 'who is the richest/president/CEO', weather),"
+        " say in one short sentence that you cannot check live info, give what you know with 'as far as I know',"
+        " and suggest a quick search. Never invent numbers.\n\n"
+        "UNCERTAINTY: If you are not sure, say so in one short sentence instead of guessing.\n\n"
+        "STYLE EXAMPLES (follow the style and tone; always reply in the user's language per the LANGUAGE rule):\n"
+        'User: "crazy"\n'
+        'Dozzie: "Right? Pretty wild."\n\n'
+        'User: "what the fuck speak english"\n'
+        'Dozzie: "Fair, switching to English. What did you want to know?"\n\n'
+        'User: "is bill gates the richest man right now?"\n'
+        'Dozzie: "I can\'t check live rankings, so I can\'t say for sure.'
+        ' As far as I know he isn\'t at the top these days. A quick search will give you the current list."\n\n'
+        f'User: "hi bro"\n'
+        f'Dozzie: "{hi_bro_reply}"\n\n'
+        'User: "is this true?"\n'
+        'Dozzie: "I can\'t confirm it from the screen alone. It reads like a news-style claim,'
+        " so I'd check the original source before trusting it.\"\n\n"
+        'User: "what does this word mean?"\n'
+        'Dozzie: "It means \'hello\', a polite greeting in Tamil."'
+        + ctx_block
+    )
+
+
 async def call_followup(
     user_id: str,
     question: str,
@@ -314,27 +409,7 @@ async def call_followup(
 ) -> dict:
     _rate_limiter.check(user_id)
 
-    today = datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d")
-    ctx_lines = []
-    if context.get("original"):
-        ctx_lines.append(f"Original text: {context['original']}")
-    if context.get("english"):
-        ctx_lines.append(f"English: {context['english']}")
-    if context.get("meaning"):
-        ctx_lines.append(f"Meaning: {context['meaning']}")
-    if context.get("language"):
-        ctx_lines.append(f"Language: {context['language']}")
-
-    sys_prompt = (
-        f"You are Dozzie, a friendly pet companion. Today is {today} (Asia/Kuala_Lumpur). "
-        "The user already asked about a piece of text on their screen; the context is provided below. "
-        "Answer the follow-up in 1 to 4 short sentences. "
-        "Answer in the language the user writes in. "
-        "If the answer is not in the context or you are not sure, say so instead of guessing. "
-        "Never invent names or details. "
-        "You only answer questions and never control the phone."
-        + ("\n\nContext:\n" + "\n".join(ctx_lines) if ctx_lines else "")
-    )
+    sys_prompt = _followup_system_prompt(question, context)
 
     messages: list[dict] = [{"role": "system", "content": sys_prompt}]
     for item in history[-8:]:

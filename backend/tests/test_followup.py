@@ -157,3 +157,101 @@ def test_cooldown_enforced(client):
             json={"question": "Too fast?", "context": _CONTEXT},
         )
     assert resp.status_code == 429
+
+
+# ── 6. detect_script ─────────────────────────────────────────────────────────
+
+def test_detect_script_english():
+    assert ask_service.detect_script("What does this mean?") == "latin"
+
+
+def test_detect_script_romanised_hindi():
+    # Romanised Hindi written in Latin script → latin
+    assert ask_service.detect_script("yaar yeh kya hai bro") == "latin"
+
+
+def test_detect_script_tamil():
+    assert ask_service.detect_script("வணக்கம் இது என்ன?") == "tamil"
+
+
+def test_detect_script_devanagari():
+    assert ask_service.detect_script("यह क्या है?") == "devanagari"
+
+
+def test_detect_script_arabic():
+    assert ask_service.detect_script("ما هذا؟") == "arabic"
+
+
+def test_detect_script_empty_returns_other():
+    assert ask_service.detect_script("") == "other"
+
+
+# ── 7. _followup_system_prompt language instructions ─────────────────────────
+
+def test_prompt_english_has_latin_instruction():
+    prompt = ask_service._followup_system_prompt("What does this mean?", {})
+    assert "English/Latin script" in prompt
+    assert "Reply in English" in prompt
+
+
+def test_prompt_tamil_has_script_instruction():
+    prompt = ask_service._followup_system_prompt("இது என்ன?", {})
+    assert "same language and script" in prompt
+
+
+def test_prompt_devanagari_has_script_instruction():
+    prompt = ask_service._followup_system_prompt("यह क्या है?", {})
+    assert "same language and script" in prompt
+
+
+def test_prompt_arabic_has_script_instruction():
+    prompt = ask_service._followup_system_prompt("ما هذا؟", {})
+    assert "same language and script" in prompt
+
+
+# ── 8. _followup_system_prompt style examples ────────────────────────────────
+
+def test_prompt_contains_live_facts_example():
+    prompt = ask_service._followup_system_prompt("hi", {})
+    assert "bill gates" in prompt.lower() or "richest" in prompt.lower()
+
+
+def test_prompt_contains_swear_example():
+    prompt = ask_service._followup_system_prompt("hi", {})
+    assert "fair" in prompt.lower()
+
+
+def test_prompt_contains_no_filler_rule():
+    prompt = ask_service._followup_system_prompt("hi", {})
+    assert "Great question" in prompt or "filler" in prompt.lower()
+
+
+# ── 9. Plain-chat vs screen-context mode ─────────────────────────────────────
+
+def test_prompt_no_context_has_no_screen_wording():
+    prompt = ask_service._followup_system_prompt("What's up?", {})
+    assert "screen" not in prompt.lower() or "want me to explain anything on your screen" not in prompt
+
+
+def test_prompt_no_context_hi_bro_no_screen_line():
+    prompt = ask_service._followup_system_prompt("hi bro", {})
+    # Must not use the screen-specific greeting when there is no context
+    assert "Want me to explain anything on your screen?" not in prompt
+
+
+def test_prompt_with_context_contains_context_block():
+    prompt = ask_service._followup_system_prompt("What does this mean?", _CONTEXT)
+    assert "Context from the user's screen:" in prompt
+    assert _CONTEXT["original"] in prompt
+
+
+def test_prompt_with_context_hi_bro_has_screen_line():
+    prompt = ask_service._followup_system_prompt("hi bro", _CONTEXT)
+    assert "Want me to explain anything on your screen?" in prompt
+
+
+def test_prompt_with_partial_context_includes_present_fields():
+    partial = {"original": "வணக்கம்", "english": "", "meaning": "", "language": "Tamil"}
+    prompt = ask_service._followup_system_prompt("What?", partial)
+    assert "வணக்கம்" in prompt
+    assert "Tamil" in prompt
