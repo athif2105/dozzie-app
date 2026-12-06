@@ -34,6 +34,7 @@ data class ChatState(
     val thread: List<ChatItem> = emptyList(),
     val inFlight: Boolean = false,
     val cooldownActive: Boolean = false,
+    val chatId: String? = null,     // null = no saved chat yet for this session
 )
 
 // ── Outcome types ─────────────────────────────────────────────────────────────

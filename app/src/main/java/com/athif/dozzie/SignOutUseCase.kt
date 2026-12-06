@@ -19,6 +19,7 @@ class SignOutUseCase(
     private val clearProfile:     suspend () -> Unit,
     private val setBubbleOff:     suspend () -> Unit,
     private val setLoggedOut:     suspend () -> Unit,
+    private val clearChatHistory: suspend () -> Unit,
 ) {
     suspend fun invoke() {
         // 1. Best-effort server-side logout.
@@ -34,5 +35,6 @@ class SignOutUseCase(
         clearProfile()
         setBubbleOff()
         setLoggedOut()
+        clearChatHistory()
     }
 }

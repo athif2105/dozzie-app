@@ -65,12 +65,13 @@ object SessionManager {
     suspend fun performSessionExpiry(context: Context) {
         val appContext = context.applicationContext
         SignOutUseCase(
-            getRefreshToken = { null },   // skip backend call — session already dead
-            doLogout        = { },        // never reached when getRefreshToken returns null
-            clearTokens     = { SecureStorage.clearTokens(appContext) },
-            clearProfile    = { AppPreferences.clearProfile(appContext) },
-            setBubbleOff    = { AppPreferences.setBubbleEnabled(appContext, false) },
-            setLoggedOut    = { AppPreferences.setLoggedIn(appContext, false) },
+            getRefreshToken  = { null },   // skip backend call — session already dead
+            doLogout         = { },        // never reached when getRefreshToken returns null
+            clearTokens      = { SecureStorage.clearTokens(appContext) },
+            clearProfile     = { AppPreferences.clearProfile(appContext) },
+            setBubbleOff     = { AppPreferences.setBubbleEnabled(appContext, false) },
+            setLoggedOut     = { AppPreferences.setLoggedIn(appContext, false) },
+            clearChatHistory = { ChatHistoryStore.get(appContext).clearAll() },
         ).invoke()
         appContext.stopService(Intent(appContext, FloatingKoalaService::class.java))
     }
@@ -84,16 +85,17 @@ object SessionManager {
     suspend fun performSignOut(context: Context) {
         val appContext = context.applicationContext
         SignOutUseCase(
-            getRefreshToken = { SecureStorage.getRefreshToken(appContext) },
-            doLogout        = { token ->
+            getRefreshToken  = { SecureStorage.getRefreshToken(appContext) },
+            doLogout         = { token ->
                 ApiClient.getInstance(appContext)
                     .create(AuthApiService::class.java)
                     .logout(RefreshRequest(token))
             },
-            clearTokens     = { SecureStorage.clearTokens(appContext) },
-            clearProfile    = { AppPreferences.clearProfile(appContext) },
-            setBubbleOff    = { AppPreferences.setBubbleEnabled(appContext, false) },
-            setLoggedOut    = { AppPreferences.setLoggedIn(appContext, false) },
+            clearTokens      = { SecureStorage.clearTokens(appContext) },
+            clearProfile     = { AppPreferences.clearProfile(appContext) },
+            setBubbleOff     = { AppPreferences.setBubbleEnabled(appContext, false) },
+            setLoggedOut     = { AppPreferences.setLoggedIn(appContext, false) },
+            clearChatHistory = { ChatHistoryStore.get(appContext).clearAll() },
         ).invoke()
         appContext.stopService(Intent(appContext, FloatingKoalaService::class.java))
     }

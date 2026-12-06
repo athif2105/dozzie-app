@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -183,10 +184,15 @@ internal fun DozzieChatOverlay(
     onSendFollowUp: (String) -> Unit = {},
     onRetryFollowUp: (String) -> Unit = {},
     homeChatThread: List<ChatItem> = emptyList(),
+    homeChatChatId: String? = null,
     homeChatInFlight: Boolean = false,
     homeChatCooldown: Boolean = false,
     onSendHomeChat: (String) -> Unit = {},
     onRetryHomeChat: (String) -> Unit = {},
+    savedChats: kotlinx.coroutines.flow.StateFlow<List<SavedChat>>? = null,
+    onNewHomeChat: () -> Unit = {},
+    onLoadHomeChat: (SavedChat) -> Unit = {},
+    onDeleteHomeChat: (String) -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
@@ -407,8 +413,8 @@ internal fun DozzieChatOverlay(
             ) {
                 // ── Home chat thread — appears above the input controls ────────
                 val lazyState = androidx.compose.foundation.lazy.rememberLazyListState()
-                // Auto-scroll to the newest item whenever the thread grows
-                LaunchedEffect(homeChatThread.size) {
+                // Scroll to newest when thread grows or a different chat is loaded
+                LaunchedEffect(homeChatThread.size, homeChatChatId) {
                     if (homeChatThread.isNotEmpty()) lazyState.animateScrollToItem(0)
                 }
                 AnimatedVisibility(
@@ -588,13 +594,20 @@ internal fun DozzieChatOverlay(
             ),
         ) {
             ChatsDrawer(
-                onClose   = { showHistory = false },
-                modifier  = Modifier
+                savedChats    = savedChats?.collectAsState()?.value ?: emptyList(),
+                activeChatId  = homeChatChatId,
+                onNewChat     = { keyboardController?.hide(); showHistory = false; onNewHomeChat() },
+                onLoadChat    = { saved -> keyboardController?.hide(); showHistory = false; onLoadHomeChat(saved) },
+                onDeleteChat  = { id -> onDeleteHomeChat(id) },
+                onClose       = { showHistory = false },
+                modifier      = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
                     .fillMaxWidth(0.78f)
                     .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.navigationBars
+                    ),
             )
         }
 
@@ -672,12 +685,24 @@ internal fun DozzieChatOverlay(
 // the drawer shows its empty state.
 
 @Composable
-private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChatsDrawer(
+    savedChats:   List<SavedChat>  = emptyList(),
+    activeChatId: String?          = null,
+    onNewChat:    () -> Unit       = {},
+    onLoadChat:   (SavedChat) -> Unit = {},
+    onDeleteChat: (String) -> Unit = {},
+    onClose:      () -> Unit,
+    modifier:     Modifier         = Modifier,
+) {
     var searchText by remember { mutableStateOf("") }
     val context     = LocalContext.current
     val displayName by AppPreferences.displayName(context).collectAsState(initial = "")
     val photoUrl    by AppPreferences.photoUrl(context).collectAsState(initial = "")
     val firstName   = firstNameFrom(displayName).ifEmpty { "You" }
+
+    val now      = remember { System.currentTimeMillis() }
+    val filtered = remember(savedChats, searchText) { filterByTitle(savedChats, searchText) }
+    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -796,52 +821,172 @@ private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
             modifier         = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Two-bubble illustration
-                Canvas(modifier = Modifier.size(width = 112.dp, height = 76.dp)) {
-                    val w  = size.width
-                    val h  = size.height
-                    val r  = CornerRadius(14.dp.toPx())
-                    val lh = 2.2.dp.toPx()
-                    val lr = CornerRadius(lh / 2f)
+            if (filtered.isEmpty()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Two-bubble illustration
+                    Canvas(modifier = Modifier.size(width = 112.dp, height = 76.dp)) {
+                        val w  = size.width
+                        val h  = size.height
+                        val r  = CornerRadius(14.dp.toPx())
+                        val lh = 2.2.dp.toPx()
+                        val lr = CornerRadius(lh / 2f)
 
-                    // Bubble 1 — top right, soft grey
-                    val b1w = w * 0.63f
-                    val b1h = h * 0.45f
-                    drawRoundRect(
-                        color        = Color(0xFFEEF0F3).copy(alpha = 0.65f),
-                        topLeft      = Offset(w - b1w, 0f),
-                        size         = Size(b1w, b1h),
-                        cornerRadius = r,
-                    )
-                    val b1r = w - 12.dp.toPx()   // right edge of bubble (with padding)
-                    val l1w = b1w * 0.52f
-                    val l2w = b1w * 0.32f
-                    drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l1w, b1h * 0.28f), Size(l1w, lh), lr)
-                    drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l2w, b1h * 0.60f), Size(l2w, lh), lr)
+                        val b1w = w * 0.63f
+                        val b1h = h * 0.45f
+                        drawRoundRect(
+                            color        = Color(0xFFEEF0F3).copy(alpha = 0.65f),
+                            topLeft      = Offset(w - b1w, 0f),
+                            size         = Size(b1w, b1h),
+                            cornerRadius = r,
+                        )
+                        val b1r = w - 12.dp.toPx()
+                        val l1w = b1w * 0.52f
+                        val l2w = b1w * 0.32f
+                        drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l1w, b1h * 0.28f), Size(l1w, lh), lr)
+                        drawRoundRect(Color(0xFFCDD1D7), Offset(b1r - l2w, b1h * 0.60f), Size(l2w, lh), lr)
 
-                    // Bubble 2 — bottom left, soft peach
-                    val b2w = w * 0.60f
-                    val b2h = h * 0.43f
-                    val b2y = h - b2h
-                    drawRoundRect(
-                        color        = KoalaPeach.copy(alpha = 0.22f),
-                        topLeft      = Offset(0f, b2y),
-                        size         = Size(b2w, b2h),
-                        cornerRadius = r,
+                        val b2w = w * 0.60f
+                        val b2h = h * 0.43f
+                        val b2y = h - b2h
+                        drawRoundRect(
+                            color        = KoalaPeach.copy(alpha = 0.22f),
+                            topLeft      = Offset(0f, b2y),
+                            size         = Size(b2w, b2h),
+                            cornerRadius = r,
+                        )
+                        val b2x = 12.dp.toPx()
+                        drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.28f), Size(b2w * 0.48f, lh), lr)
+                        drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.60f), Size(b2w * 0.28f, lh), lr)
+                    }
+                    Spacer(Modifier.height(26.dp))
+                    Text(
+                        text       = "No chats yet",
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.Bold,
+                        fontSize   = 18.sp,
+                        color      = KoalaDark,
                     )
-                    val b2x = 12.dp.toPx()
-                    drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.28f), Size(b2w * 0.48f, lh), lr)
-                    drawRoundRect(KoalaPeach.copy(alpha = 0.65f), Offset(b2x, b2y + b2h * 0.60f), Size(b2w * 0.28f, lh), lr)
                 }
-                Spacer(Modifier.height(26.dp))
-                Text(
-                    text       = "No chats yet",
-                    fontFamily = Nunito,
-                    fontWeight = FontWeight.Bold,
-                    fontSize   = 18.sp,
-                    color      = KoalaDark,
-                )
+            } else {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier          = Modifier.fillMaxSize(),
+                    contentPadding    = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+                ) {
+                    items(
+                        count = filtered.size,
+                        key   = { i -> filtered[i].id },
+                    ) { i ->
+                        val chat      = filtered[i]
+                        val isActive  = chat.id == activeChatId
+                        val isPending = chat.id == pendingDeleteId
+
+                        if (isPending) {
+                            // Inline delete confirmation row
+                            Row(
+                                modifier          = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .background(Color(0xFFFFF0EE))
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text       = "Delete this chat?",
+                                    fontFamily = Nunito,
+                                    fontSize   = 14.sp,
+                                    color      = KoalaDark,
+                                    modifier   = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text     = "Cancel",
+                                    fontFamily = Nunito,
+                                    fontSize = 13.sp,
+                                    color    = MutedText,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication        = null,
+                                        ) { pendingDeleteId = null }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text     = "Delete",
+                                    fontFamily = Nunito,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color    = Color(0xFFE05252),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication        = null,
+                                        ) { pendingDeleteId = null; onDeleteChat(chat.id) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier          = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .background(if (isActive) KoalaPeach.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                    ) { onLoadChat(chat) }
+                                    .padding(start = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                    Text(
+                                        text       = chat.title.ifBlank { "Untitled" },
+                                        fontFamily = Nunito,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize   = 14.sp,
+                                        color      = KoalaDark,
+                                        maxLines   = 1,
+                                        overflow   = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text       = relativeLabel(chat.updatedAt, now),
+                                        fontFamily = Nunito,
+                                        fontSize   = 12.sp,
+                                        color      = MutedText,
+                                    )
+                                }
+                                // Trash icon
+                                Box(
+                                    modifier         = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication        = null,
+                                        ) { pendingDeleteId = chat.id },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector        = Icons.Outlined.Delete,
+                                        contentDescription = "Delete chat",
+                                        tint               = MutedText.copy(alpha = 0.5f),
+                                        modifier           = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                        // Divider between rows
+                        if (i < filtered.size - 1) {
+                            androidx.compose.material3.HorizontalDivider(
+                                modifier  = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color     = Color(0x14000000),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -914,7 +1059,7 @@ private fun ChatsDrawer(onClose: () -> Unit, modifier: Modifier = Modifier) {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication        = null,
-                    ) { /* TODO: new chat */ }
+                    ) { onNewChat() }
                     .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -19,13 +19,16 @@ class SignOutUseCaseTest {
         val bubbleDisabled = AtomicBoolean(false)
         val loggedOut      = AtomicBoolean(false)
 
+        val historyCleared = AtomicBoolean(false)
+
         SignOutUseCase(
-            getRefreshToken = { "valid.refresh.token" },
-            doLogout        = { _ -> logoutCalled.set(true) },
-            clearTokens     = { tokensCleared.set(true) },
-            clearProfile    = { profileCleared.set(true) },
-            setBubbleOff    = { bubbleDisabled.set(true) },
-            setLoggedOut    = { loggedOut.set(true) },
+            getRefreshToken  = { "valid.refresh.token" },
+            doLogout         = { _ -> logoutCalled.set(true) },
+            clearTokens      = { tokensCleared.set(true) },
+            clearProfile     = { profileCleared.set(true) },
+            setBubbleOff     = { bubbleDisabled.set(true) },
+            setLoggedOut     = { loggedOut.set(true) },
+            clearChatHistory = { historyCleared.set(true) },
         ).invoke()
 
         assertTrue("logout was called",    logoutCalled.get())
@@ -33,6 +36,7 @@ class SignOutUseCaseTest {
         assertTrue("profile was cleared",  profileCleared.get())
         assertTrue("bubble was disabled",  bubbleDisabled.get())
         assertTrue("logged out was set",   loggedOut.get())
+        assertTrue("history was cleared",  historyCleared.get())
     }
 
     // ── Test 2: logout failure still wipes all local state ───────────────────
@@ -45,16 +49,19 @@ class SignOutUseCaseTest {
         val bubbleDisabled  = AtomicBoolean(false)
         val loggedOut       = AtomicBoolean(false)
 
+        val historyCleared = AtomicBoolean(false)
+
         SignOutUseCase(
-            getRefreshToken = { "valid.refresh.token" },
-            doLogout        = { _ ->
+            getRefreshToken  = { "valid.refresh.token" },
+            doLogout         = { _ ->
                 logoutAttempted.incrementAndGet()
                 throw Exception("network offline")
             },
-            clearTokens     = { tokensCleared.set(true) },
-            clearProfile    = { profileCleared.set(true) },
-            setBubbleOff    = { bubbleDisabled.set(true) },
-            setLoggedOut    = { loggedOut.set(true) },
+            clearTokens      = { tokensCleared.set(true) },
+            clearProfile     = { profileCleared.set(true) },
+            setBubbleOff     = { bubbleDisabled.set(true) },
+            setLoggedOut     = { loggedOut.set(true) },
+            clearChatHistory = { historyCleared.set(true) },
         ).invoke()
 
         // Logout was attempted (best-effort) but failed.
@@ -64,6 +71,7 @@ class SignOutUseCaseTest {
         assertTrue("profile was cleared despite logout failure",  profileCleared.get())
         assertTrue("bubble was disabled despite logout failure",  bubbleDisabled.get())
         assertTrue("logged out was set despite logout failure",   loggedOut.get())
+        assertTrue("history was cleared despite logout failure",  historyCleared.get())
     }
 
     // ── Test 3: session-expired path (no refresh token) skips backend call ───
@@ -74,17 +82,21 @@ class SignOutUseCaseTest {
         val tokensCleared = AtomicBoolean(false)
         val loggedOut     = AtomicBoolean(false)
 
+        val historyCleared = AtomicBoolean(false)
+
         SignOutUseCase(
-            getRefreshToken = { null },
-            doLogout        = { _ -> logoutCalled.set(true) },
-            clearTokens     = { tokensCleared.set(true) },
-            clearProfile    = { },
-            setBubbleOff    = { },
-            setLoggedOut    = { loggedOut.set(true) },
+            getRefreshToken  = { null },
+            doLogout         = { _ -> logoutCalled.set(true) },
+            clearTokens      = { tokensCleared.set(true) },
+            clearProfile     = { },
+            setBubbleOff     = { },
+            setLoggedOut     = { loggedOut.set(true) },
+            clearChatHistory = { historyCleared.set(true) },
         ).invoke()
 
         assertTrue("logout was NOT called when token is null",  !logoutCalled.get())
         assertTrue("tokens were cleared",                       tokensCleared.get())
         assertTrue("logged out was set",                        loggedOut.get())
+        assertTrue("history was cleared",                       historyCleared.get())
     }
 }

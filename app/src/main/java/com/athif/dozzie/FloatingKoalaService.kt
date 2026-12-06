@@ -180,6 +180,10 @@ class FloatingKoalaService : Service() {
     private var homeChatJob: kotlinx.coroutines.Job? = null
     private var homeChatGen = 0
 
+    // ── Chat history store ────────────────────────────────────────────────────
+    private val historyStore: ChatHistoryStore by lazy { ChatHistoryStore.get(this) }
+    val savedChats get() = historyStore.chats
+
     // ── Pill window (shows next to bubble when session is minimized) ──────────
     private var pillView: ComposeView? = null
     private var pillLayoutParams: WindowManager.LayoutParams? = null
@@ -244,6 +248,8 @@ class FloatingKoalaService : Service() {
         // Warm up the backend early so a sleeping Render.com container is ready
         // by the time the user draws their first circle.
         serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) { ApiClient.warmUp() }
+        // Load saved chats so the drawer is populated before the first open.
+        serviceScope.launch { historyStore.load() }
         // Read the saved pet from DataStore, then build the floating view.
         // If the bubble was dismissed (or the system sticky-restarted us after
         // the user turned it off), don't resurrect it.
@@ -1017,10 +1023,17 @@ class FloatingKoalaService : Service() {
 
     internal fun startHomeChat(question: String) {
         if (!canSendFollowUp(question, homeChat.inFlight, homeChat.cooldownActive)) return
+        // Assign a chat id on the first message
+        val chatId = homeChat.chatId ?: java.util.UUID.randomUUID().toString()
         homeChat = homeChat.copy(
             thread   = homeChat.thread + ChatItem.UserMsg(question) + ChatItem.Thinking,
             inFlight = true,
+            chatId   = chatId,
         )
+        // Save immediately so the chat survives even if the reply fails
+        val snapId     = chatId
+        val snapThread = homeChat.thread
+        serviceScope.launch { historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis())) }
         launchHomeChatJob(question)
     }
 
@@ -1031,6 +1044,33 @@ class FloatingKoalaService : Service() {
             inFlight = true,
         )
         launchHomeChatJob(question)
+    }
+
+    /** Cancel any in-flight request and reset homeChat to [state]. */
+    private fun resetHomeChat(state: ChatState = ChatState()) {
+        homeChatJob?.cancel()
+        homeChatJob = null
+        ++homeChatGen
+        speaker.stop()
+        homeChat = state
+    }
+
+    internal fun startNewHomeChat() {
+        resetHomeChat()
+    }
+
+    internal fun loadHomeChat(saved: SavedChat) {
+        val newState = ChatState(
+            thread   = toThread(saved) { nextTtsId++ },
+            inFlight = false,
+            chatId   = saved.id,
+        )
+        resetHomeChat(newState)
+    }
+
+    internal fun deleteHomeChat(id: String) {
+        if (homeChat.chatId == id) resetHomeChat()
+        serviceScope.launch { historyStore.delete(id) }
     }
 
     private fun launchHomeChatJob(question: String) {
@@ -1055,7 +1095,18 @@ class FloatingKoalaService : Service() {
                             homeChat = homeChat.copy(cooldownActive = false)
                     }
                 },
-                applyResult       = { newChat -> homeChat = newChat },
+                applyResult = { newChat ->
+                    homeChat = newChat
+                    // Save after a successful assistant reply (home chat only)
+                    val id = newChat.chatId ?: return@launchChatJob
+                    if (newChat.thread.lastOrNull() is ChatItem.AssistantMsg) {
+                        val snapId     = id
+                        val snapThread = newChat.thread
+                        serviceScope.launch {
+                            historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis()))
+                        }
+                    }
+                },
                 onSessionExpired  = { closeChat(); SessionManager.notifySessionExpired() },
             )
         }
@@ -1269,10 +1320,15 @@ class FloatingKoalaService : Service() {
                         onSendFollowUp     = { q -> startFollowUp(q) },
                         onRetryFollowUp    = { q -> retryFollowUp(q) },
                         homeChatThread     = homeChat.thread,
+                        homeChatChatId     = homeChat.chatId,
                         homeChatInFlight   = homeChat.inFlight,
                         homeChatCooldown   = homeChat.cooldownActive,
                         onSendHomeChat     = { q -> startHomeChat(q) },
                         onRetryHomeChat    = { q -> retryHomeChat(q) },
+                        savedChats         = savedChats,
+                        onNewHomeChat      = { startNewHomeChat() },
+                        onLoadHomeChat     = { saved -> loadHomeChat(saved) },
+                        onDeleteHomeChat   = { id -> deleteHomeChat(id) },
                     )
                 }
             }
