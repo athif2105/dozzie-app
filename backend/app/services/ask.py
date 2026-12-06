@@ -333,7 +333,11 @@ def detect_script(text: str) -> str:
 
 def _lang_instruction(script: str) -> str:
     if script == "latin":
-        return "The user is writing in English/Latin script. Reply in English."
+        return (
+            "The user is writing in Latin script. Reply in the language the user's latest message is written in. "
+            "That is English unless it is clearly romanised Hindi, Urdu or Tamil, in which case reply in the same "
+            "romanised style. If the user explicitly asks for another language, use that instead."
+        )
     if script in ("tamil", "devanagari", "arabic"):
         return "Reply in the same language and script as the user's message."
     return "Reply in the same language and script as the user's message."

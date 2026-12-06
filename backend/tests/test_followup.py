@@ -190,8 +190,14 @@ def test_detect_script_empty_returns_other():
 
 def test_prompt_english_has_latin_instruction():
     prompt = ask_service._followup_system_prompt("What does this mean?", {})
-    assert "English/Latin script" in prompt
-    assert "Reply in English" in prompt
+    assert "Latin script" in prompt
+    assert "language the user's latest message is written in" in prompt
+
+
+def test_prompt_latin_instruction_covers_romanised_and_explicit_language():
+    prompt = ask_service._followup_system_prompt("yaar kya hai bro", {})
+    assert "romanised" in prompt.lower()
+    assert "explicitly asks" in prompt or "explicit" in prompt.lower()
 
 
 def test_prompt_tamil_has_script_instruction():
