@@ -79,9 +79,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -181,17 +186,25 @@ internal fun DozzieChatOverlay(
     onRetry: () -> Unit = {},
     captureNotice: String? = null,
     speaker: DozzieSpeaker? = null,
-    onSendFollowUp: (String) -> Unit = {},
+    onSendFollowUp:  (String) -> Unit = {},
     onRetryFollowUp: (String) -> Unit = {},
-    homeChatThread: List<ChatItem> = emptyList(),
-    homeChatChatId: String? = null,
+    onStopFollowUp:  () -> Unit = {},
+    onRegenFollowUp: () -> Unit = {},
+    onRateFollowUp:  (Int, Rating) -> Unit = { _, _ -> },
+    onEditFollowUp:  (String) -> Unit = {},
+    homeChatThread:  List<ChatItem> = emptyList(),
+    homeChatChatId:  String? = null,
     homeChatInFlight: Boolean = false,
     homeChatCooldown: Boolean = false,
-    onSendHomeChat: (String) -> Unit = {},
+    onSendHomeChat:  (String) -> Unit = {},
     onRetryHomeChat: (String) -> Unit = {},
-    savedChats: kotlinx.coroutines.flow.StateFlow<List<SavedChat>>? = null,
-    onNewHomeChat: () -> Unit = {},
-    onLoadHomeChat: (SavedChat) -> Unit = {},
+    onStopHomeChat:  () -> Unit = {},
+    onRegenHomeChat: () -> Unit = {},
+    onRateHomeChat:  (Int, Rating) -> Unit = { _, _ -> },
+    onEditHomeChat:  (String) -> Unit = {},
+    savedChats:      kotlinx.coroutines.flow.StateFlow<List<SavedChat>>? = null,
+    onNewHomeChat:   () -> Unit = {},
+    onLoadHomeChat:  (SavedChat) -> Unit = {},
     onDeleteHomeChat: (String) -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -201,19 +214,28 @@ internal fun DozzieChatOverlay(
         // Home-chat speaker state (which bubble is reading aloud, and word highlight)
         var homeChatSpeakingTtsId by remember { mutableStateOf<Int?>(null) }
         var homeChatSpeakerHs     by remember { mutableStateOf<HighlightState?>(null) }
-        DisposableEffect(speaker) {
-            speaker?.callback = object : DozzieSpeakerCallback {
+        // Stable callback so we can re-register it after ResultScreen disposes it
+        val homeCallback = remember {
+            object : DozzieSpeakerCallback {
                 override fun onPreparing() {}
                 override fun onStart() {}
-                override fun onRange(segIndex: Int, wordStart: Int, wordEnd: Int) {
+                override fun onRange(si: Int, ws: Int, we: Int) {
                     if (homeChatSpeakingTtsId != null)
-                        homeChatSpeakerHs = HighlightState(segIndex, wordStart, wordEnd)
+                        homeChatSpeakerHs = HighlightState(si, ws, we)
                 }
                 override fun onDone()  { homeChatSpeakingTtsId = null; homeChatSpeakerHs = null }
                 override fun onError(msg: String) { homeChatSpeakingTtsId = null; homeChatSpeakerHs = null }
             }
-            onDispose { speaker?.callback = null }
         }
+        DisposableEffect(speaker) {
+            speaker?.callback = homeCallback
+            onDispose { if (speaker?.callback === homeCallback) speaker?.callback = null }
+        }
+        var editingHomeChat by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(homeChatChatId) { editingHomeChat = null }
+        var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(Unit) { while (true) { delay(30_000L); nowMs = System.currentTimeMillis() } }
+        val clipboard = LocalClipboardManager.current
 
         // Plus-panel + attachments state
         val context            = LocalContext.current
@@ -431,6 +453,8 @@ internal fun DozzieChatOverlay(
                             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
                         )
                     }
+                    val lastAssistantIdx = homeChatThread.indexOfLast { it is ChatItem.AssistantMsg }
+                    val lastUserIdx      = homeChatThread.indexOfLast { it is ChatItem.UserMsg }
                     androidx.compose.foundation.lazy.LazyColumn(
                         state          = lazyState,
                         reverseLayout  = true,
@@ -442,7 +466,8 @@ internal fun DozzieChatOverlay(
                             count = homeChatThread.size,
                             key   = { i -> i },
                         ) { reverseIdx ->
-                            val item = homeChatThread[homeChatThread.size - 1 - reverseIdx]
+                            val originalIdx = homeChatThread.size - 1 - reverseIdx
+                            val item        = homeChatThread[originalIdx]
                             ChatBubble(
                                 item              = item,
                                 petId             = petId,
@@ -458,6 +483,8 @@ internal fun DozzieChatOverlay(
                                     } else {
                                         homeChatSpeakingTtsId = ttsId
                                         homeChatSpeakerHs     = null
+                                        // Re-claim callback in case ResultScreen disposed it
+                                        speaker?.callback = homeCallback
                                         speaker?.speak(
                                             gen      = ttsId,
                                             segments = listOf(TtsSegment(text)),
@@ -466,6 +493,17 @@ internal fun DozzieChatOverlay(
                                         )
                                     }
                                 },
+                                isLatestAssistant = originalIdx == lastAssistantIdx,
+                                isLatestUser      = originalIdx == lastUserIdx,
+                                inFlight          = homeChatInFlight,
+                                cooldownActive    = homeChatCooldown,
+                                onCopy            = { text -> clipboard.setText(AnnotatedString(text)) },
+                                onRegen           = onRegenHomeChat,
+                                onRate            = onRateHomeChat,
+                                onEdit            = {
+                                    if (item is ChatItem.UserMsg) editingHomeChat = item.text
+                                },
+                                nowMs             = nowMs,
                             )
                         }
                     }
@@ -554,11 +592,21 @@ internal fun DozzieChatOverlay(
                 Spacer(Modifier.height(8.dp))
 
                 ChatInputBar(
-                    plusOpen      = plusOpen,
-                    onPlusTap     = { plusOpen = !plusOpen },
-                    inFlight      = homeChatInFlight,
+                    plusOpen       = plusOpen,
+                    onPlusTap      = { plusOpen = !plusOpen },
+                    inFlight       = homeChatInFlight,
                     cooldownActive = homeChatCooldown,
-                    onSend        = { q -> onSendHomeChat(q) },
+                    editingText    = editingHomeChat,
+                    onSend         = { q ->
+                        if (editingHomeChat != null) {
+                            onEditHomeChat(q)
+                            editingHomeChat = null
+                        } else {
+                            onSendHomeChat(q)
+                        }
+                    },
+                    onStop         = onStopHomeChat,
+                    onCancelEdit   = { editingHomeChat = null },
                 )
             }
         }
@@ -656,17 +704,21 @@ internal fun DozzieChatOverlay(
                 onMinimize = onMinimize,
             )
             is CircleState.Result   -> if (!cs.minimized) ResultScreen(
-                shot                 = cs.shot,
-                response             = cs.response,
-                onClose              = onCircleClose,
-                onMinimize           = onMinimize,
-                speaker              = speaker,
-                petId                = petId,
-                chatThread           = cs.chat.thread,
-                followUpInFlight     = cs.chat.inFlight,
+                shot                   = cs.shot,
+                response               = cs.response,
+                onClose                = onCircleClose,
+                onMinimize             = onMinimize,
+                speaker                = speaker,
+                petId                  = petId,
+                chatThread             = cs.chat.thread,
+                followUpInFlight       = cs.chat.inFlight,
                 followUpCooldownActive = cs.chat.cooldownActive,
-                onSendFollowUp       = onSendFollowUp,
-                onRetryFollowUp      = onRetryFollowUp,
+                onSendFollowUp         = onSendFollowUp,
+                onRetryFollowUp        = onRetryFollowUp,
+                onStopFollowUp         = onStopFollowUp,
+                onRegenFollowUp        = onRegenFollowUp,
+                onRateFollowUp         = onRateFollowUp,
+                onEditFollowUp         = onEditFollowUp,
             )
             is CircleState.Failed   -> if (!cs.minimized) AskErrorScreen(
                 shot       = cs.shot,
@@ -1174,11 +1226,23 @@ private fun ChatInputBar(
     onPlusTap:     () -> Unit = {},
     inFlight:      Boolean = false,
     cooldownActive: Boolean = false,
+    editingText:   String? = null,
     onSend:        (String) -> Unit = {},
+    onStop:        () -> Unit = {},
+    onCancelEdit:  () -> Unit = {},
     modifier:      Modifier = Modifier,
 ) {
-    var text    by remember { mutableStateOf("") }
-    val canSend = canSendFollowUp(text.trim(), inFlight, cooldownActive)
+    var text           by remember { mutableStateOf("") }
+    val canSend        = canSendFollowUp(text.trim(), inFlight, cooldownActive)
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(editingText) {
+        if (editingText != null) {
+            text = editingText
+            delay(50L)
+            focusRequester.requestFocus()
+        }
+    }
 
     fun trySend() {
         val q = text.trim()
@@ -1187,98 +1251,143 @@ private fun ChatInputBar(
         text = ""
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x1A2E3642), spotColor = Color(0x2E2E3642))
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xB8F5F7F9))
-            .border(1.25.dp, Color(0xD9FFFFFF), RoundedCornerShape(28.dp)),
-    ) {
-        Row(
+    Column(modifier = modifier) {
+        // "Editing message" chip — only shown when editing
+        AnimatedVisibility(visible = editingText != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text       = "Editing message",
+                    fontSize   = 12.sp,
+                    fontFamily = Nunito,
+                    color      = MutedText,
+                    modifier   = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                        ) { onCancelEdit() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, "Cancel editing", tint = MutedText, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(start = 8.dp, end = 6.dp),
-            verticalAlignment = Alignment.Bottom,
+                .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x1A2E3642), spotColor = Color(0x2E2E3642))
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xB8F5F7F9))
+                .border(1.25.dp, Color(0xD9FFFFFF), RoundedCornerShape(28.dp)),
         ) {
-            // + — toggles the options panel; rotates into an × when open
-            Box(
+            Row(
                 modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication        = null,
-                    ) { onPlusTap() },
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(start = 8.dp, end = 6.dp),
+                verticalAlignment = Alignment.Bottom,
             ) {
+                // + — toggles the options panel; rotates into an × when open
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                        ) { onPlusTap() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector        = Icons.Filled.Add,
+                        contentDescription = "Options",
+                        tint               = KoalaDark,
+                        modifier           = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { rotationZ = if (plusOpen) 45f else 0f },
+                    )
+                }
+
+                // Text field
+                BasicTextField(
+                    value           = text,
+                    onValueChange   = { text = it },
+                    maxLines        = 5,
+                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                    cursorBrush     = SolidColor(WordOrange),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { trySend() }),
+                    modifier        = Modifier
+                        .weight(1f)
+                        .padding(vertical = 18.dp)
+                        .focusRequester(focusRequester),
+                    decorationBox   = { inner ->
+                        Box {
+                            if (text.isEmpty()) {
+                                Text(
+                                    text       = "Ask anything…",
+                                    fontFamily = Nunito,
+                                    fontSize   = 16.sp,
+                                    color      = MutedText.copy(alpha = 0.55f),
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+
+                // Mic icon — wired to voice input when backend is ready
                 Icon(
-                    imageVector        = Icons.Filled.Add,
-                    contentDescription = "Options",
+                    imageVector        = Icons.Filled.GraphicEq,
+                    contentDescription = "Voice input",
                     tint               = KoalaDark,
                     modifier           = Modifier
-                        .size(24.dp)
-                        .graphicsLayer { rotationZ = if (plusOpen) 45f else 0f },
+                        .padding(horizontal = 10.dp)
+                        .padding(bottom = 18.dp)
+                        .size(20.dp),
                 )
-            }
 
-            // Text field
-            BasicTextField(
-                value           = text,
-                onValueChange   = { text = it },
-                maxLines        = 5,
-                textStyle       = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
-                cursorBrush     = SolidColor(WordOrange),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { trySend() }),
-                modifier        = Modifier.weight(1f).padding(vertical = 18.dp),
-                decorationBox   = { inner ->
-                    Box {
-                        if (text.isEmpty()) {
-                            Text(
-                                text       = "Ask anything…",
-                                fontFamily = Nunito,
-                                fontSize   = 16.sp,
-                                color      = MutedText.copy(alpha = 0.55f),
-                            )
-                        }
-                        inner()
+                // Send / stop button — stop is always enabled when in-flight
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (inFlight || canSend) WordOrange else Color(0xFF9FABB9))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                            enabled           = inFlight || canSend,
+                        ) {
+                            if (inFlight) onStop() else trySend()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (inFlight) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(Color.White, RoundedCornerShape(2.dp)),
+                        )
+                    } else {
+                        Icon(
+                            imageVector        = Icons.Filled.ArrowUpward,
+                            contentDescription = "Send",
+                            tint               = Color.White,
+                            modifier           = Modifier.size(20.dp),
+                        )
                     }
-                },
-            )
-
-            // Mic icon — wired to voice input when backend is ready
-            Icon(
-                imageVector        = Icons.Filled.GraphicEq,
-                contentDescription = "Voice input",
-                tint               = KoalaDark,
-                modifier           = Modifier
-                    .padding(horizontal = 10.dp)
-                    .padding(bottom = 18.dp)
-                    .size(20.dp),
-            )
-
-            // Send
-            Box(
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (canSend) WordOrange else Color(0xFF9FABB9))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication        = null,
-                    ) { trySend() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector        = Icons.Filled.ArrowUpward,
-                    contentDescription = "Send",
-                    tint               = Color.White,
-                    modifier           = Modifier.size(20.dp),
-                )
+                }
             }
         }
     }

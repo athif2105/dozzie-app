@@ -4,13 +4,24 @@ import android.content.Context
 import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+
+// ── Rating enum ───────────────────────────────────────────────────────────────
+
+enum class Rating { NONE, UP, DOWN }
 
 // ── Chat item types ───────────────────────────────────────────────────────────
 
 sealed class ChatItem {
     data class UserMsg(val text: String) : ChatItem()
-    data class AssistantMsg(val text: String, val ttsId: Int) : ChatItem()
+    data class AssistantMsg(
+        val text:        String,
+        val ttsId:       Int,
+        val rating:      Rating = Rating.NONE,
+        val createdAtMs: Long   = System.currentTimeMillis(),
+    ) : ChatItem()
     object Thinking : ChatItem() {
         override fun equals(other: Any?) = other is Thinking
         override fun hashCode() = javaClass.hashCode()
@@ -26,15 +37,17 @@ sealed class FollowUpErrorKind {
     object Cooldown   : FollowUpErrorKind()
     object DailyLimit : FollowUpErrorKind()
     object NoNetwork  : FollowUpErrorKind()
+    object Slow       : FollowUpErrorKind()
+    object Busy       : FollowUpErrorKind()
 }
 
-// ── Chat state (embedded in CircleState.Result) ───────────────────────────────
+// ── Chat state ────────────────────────────────────────────────────────────────
 
 data class ChatState(
     val thread: List<ChatItem> = emptyList(),
     val inFlight: Boolean = false,
     val cooldownActive: Boolean = false,
-    val chatId: String? = null,     // null = no saved chat yet for this session
+    val chatId: String? = null,
 )
 
 // ── Outcome types ─────────────────────────────────────────────────────────────
@@ -45,21 +58,24 @@ sealed class FollowUpOutcome {
         object Cooldown       : Failure()
         object DailyLimit     : Failure()
         object NoNetwork      : Failure()
+        object Slow           : Failure()
+        object Busy           : Failure()
         object SessionExpired : Failure()
         object UpstreamError  : Failure()
     }
 }
 
-// ── Pure helper: map HTTP 429 body detail to Cooldown vs DailyLimit ───────────
+// ── Error mapping ─────────────────────────────────────────────────────────────
 
-internal fun mapFollowUpHttpError(code: Int, body: String): FollowUpOutcome.Failure = when (code) {
-    401  -> FollowUpOutcome.Failure.SessionExpired
-    429  -> if ("Rate limit exceeded" in body) FollowUpOutcome.Failure.DailyLimit
-            else FollowUpOutcome.Failure.Cooldown
-    else -> FollowUpOutcome.Failure.UpstreamError
+internal fun mapFollowUpHttpError(code: Int, body: String): FollowUpOutcome.Failure = when {
+    code == 401        -> FollowUpOutcome.Failure.SessionExpired
+    code == 429        -> if ("Rate limit exceeded" in body) FollowUpOutcome.Failure.DailyLimit
+                         else FollowUpOutcome.Failure.Cooldown
+    code in 500..599   -> FollowUpOutcome.Failure.Busy
+    else               -> FollowUpOutcome.Failure.UpstreamError
 }
 
-// ── Pure helpers (shared by result-sheet and home chat, testable in isolation) ─
+// ── Pure helpers ──────────────────────────────────────────────────────────────
 
 /** True when the user may send: not blank, ≤1000 chars, not in-flight, no cooldown. */
 internal fun canSendFollowUp(text: String, inFlight: Boolean, cooldownActive: Boolean): Boolean =
@@ -78,20 +94,21 @@ internal fun buildFollowUpHistory(thread: List<ChatItem>): List<FollowUpHistoryI
 /**
  * Apply a completed outcome to the current [ChatState].
  * Returns null for SessionExpired (caller must handle close + notify).
- * [ttsIdSupplier] is called only on Success to get the next unique TTS id.
- * [onCooldownExpired] is called on the service scope after 3 s to clear the cooldown.
+ * [ttsIdSupplier] is called only on Success.
+ * [nowMs] is used as the AssistantMsg timestamp (defaults to wall clock).
  */
 internal fun applyFollowUpOutcome(
-    chat: ChatState,
-    outcome: FollowUpOutcome,
-    question: String,
-    ttsIdSupplier: () -> Int,
+    chat:              ChatState,
+    outcome:           FollowUpOutcome,
+    question:          String,
+    ttsIdSupplier:     () -> Int,
     onCooldownExpired: () -> Unit,
+    nowMs:             Long = System.currentTimeMillis(),
 ): ChatState? {
     val withoutThinking = chat.thread.dropLast(1)
     return when (outcome) {
         is FollowUpOutcome.Success -> chat.copy(
-            thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, ttsIdSupplier()),
+            thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, ttsIdSupplier(), createdAtMs = nowMs),
             inFlight = false,
         )
         is FollowUpOutcome.Failure.Cooldown -> {
@@ -106,11 +123,89 @@ internal fun applyFollowUpOutcome(
             thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.DailyLimit, null),
             inFlight = false,
         )
-        is FollowUpOutcome.Failure.SessionExpired -> null
-        else -> chat.copy(
+        is FollowUpOutcome.Failure.NoNetwork -> chat.copy(
             thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, question),
             inFlight = false,
         )
+        is FollowUpOutcome.Failure.Slow -> chat.copy(
+            thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.Slow, question),
+            inFlight = false,
+        )
+        is FollowUpOutcome.Failure.Busy,
+        is FollowUpOutcome.Failure.UpstreamError -> chat.copy(
+            thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.Busy, question),
+            inFlight = false,
+        )
+        is FollowUpOutcome.Failure.SessionExpired -> null
+    }
+}
+
+/** Toggle rating: tap active → NONE, tap inactive → that rating. */
+internal fun toggleRating(current: Rating, tapped: Rating): Rating =
+    if (current == tapped) Rating.NONE else tapped
+
+/** Replace the rating on the AssistantMsg with the given ttsId. */
+internal fun applyRating(thread: List<ChatItem>, ttsId: Int, r: Rating): List<ChatItem> =
+    thread.map { item ->
+        if (item is ChatItem.AssistantMsg && item.ttsId == ttsId) item.copy(rating = r)
+        else item
+    }
+
+/**
+ * Prepare to regenerate the last assistant reply.
+ * Returns (new state ending in Thinking, question text) or null if the guard fails.
+ */
+internal fun prepareRegenerate(chat: ChatState): Pair<ChatState, String>? {
+    if (chat.inFlight || chat.cooldownActive) return null
+    val last      = chat.thread.lastOrNull() as? ChatItem.AssistantMsg ?: return null
+    val prevUser  = chat.thread.dropLast(1).lastOrNull() as? ChatItem.UserMsg ?: return null
+    val newThread = chat.thread.dropLast(1) + ChatItem.Thinking
+    return Pair(chat.copy(thread = newThread, inFlight = true), prevUser.text)
+}
+
+/**
+ * Prepare to edit the last user message.
+ * Truncates from the last UserMsg onwards and appends UserMsg(newText) + Thinking.
+ * Returns (new state, newText) or null if the guard fails or no UserMsg exists.
+ */
+internal fun prepareEdit(chat: ChatState, newText: String): Pair<ChatState, String>? {
+    if (chat.inFlight || chat.cooldownActive) return null
+    val lastUserIdx = chat.thread.indexOfLast { it is ChatItem.UserMsg }
+    if (lastUserIdx < 0) return null
+    val newThread = chat.thread.take(lastUserIdx) + ChatItem.UserMsg(newText) + ChatItem.Thinking
+    return Pair(chat.copy(thread = newThread, inFlight = true), newText)
+}
+
+/**
+ * Remove the Thinking item if it is the last item in the thread and clear inFlight.
+ * Idempotent: safe to call when Thinking is already gone.
+ */
+internal fun applyStop(chat: ChatState): ChatState =
+    if (chat.thread.lastOrNull() is ChatItem.Thinking)
+        chat.copy(thread = chat.thread.dropLast(1), inFlight = false)
+    else
+        chat.copy(inFlight = false)
+
+/**
+ * Human-readable age label for a reply timestamp.
+ * "just now" < 1 min, "Nm ago" < 1 h, "Nh ago" < 24 h, "MMM d" beyond.
+ */
+internal fun replyAgeLabel(createdAt: Long, now: Long): String {
+    val diffMs  = (now - createdAt).coerceAtLeast(0L)
+    val diffMin = diffMs / 60_000L
+    return when {
+        diffMs  < 60_000L       -> "just now"
+        diffMin < 60L           -> "${diffMin}m ago"
+        diffMin < 24 * 60L      -> "${diffMin / 60}h ago"
+        else -> {
+            val cal = java.util.Calendar.getInstance()
+            cal.timeInMillis = createdAt
+            val month = cal.getDisplayName(
+                java.util.Calendar.MONTH, java.util.Calendar.SHORT, java.util.Locale.getDefault()
+            ) ?: ""
+            val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+            "$month $day"
+        }
     }
 }
 
@@ -139,7 +234,9 @@ class FollowUpRepository(
     } catch (e: IOException) {
         if (e.message == "Canceled" || e.message == "canceled")
             throw CancellationException("HTTP call cancelled", e)
-        if (e is SocketTimeoutException) FollowUpOutcome.Failure.NoNetwork
+        // SocketTimeoutException extends InterruptedIOException; callTimeout fires as plain InterruptedIOException
+        if (e is SocketTimeoutException || e is InterruptedIOException) FollowUpOutcome.Failure.Slow
+        else if (e is UnknownHostException) FollowUpOutcome.Failure.NoNetwork
         else FollowUpOutcome.Failure.NoNetwork
     } catch (_: Exception) {
         FollowUpOutcome.Failure.UpstreamError

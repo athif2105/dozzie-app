@@ -70,10 +70,10 @@ class FollowUpTest {
         assertEquals(FollowUpOutcome.Failure.SessionExpired, result)
     }
 
-    @Test fun `502 returns UpstreamError`() = runBlocking {
+    @Test fun `502 returns Busy`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(502).setBody("""{"detail":"bad gateway"}"""))
         val result = repository.followUp("q", ctx, emptyList())
-        assertEquals(FollowUpOutcome.Failure.UpstreamError, result)
+        assertEquals(FollowUpOutcome.Failure.Busy, result)
     }
 
     // ── CancellationException must rethrow ────────────────────────────────────
@@ -126,8 +126,12 @@ class FollowUpTest {
         assertEquals(FollowUpOutcome.Failure.SessionExpired, mapFollowUpHttpError(401, ""))
     }
 
+    @Test fun `mapFollowUpHttpError 500 returns Busy`() {
+        assertEquals(FollowUpOutcome.Failure.Busy, mapFollowUpHttpError(500, ""))
+    }
+
     @Test fun `mapFollowUpHttpError unknown code returns UpstreamError`() {
-        assertEquals(FollowUpOutcome.Failure.UpstreamError, mapFollowUpHttpError(500, ""))
+        assertEquals(FollowUpOutcome.Failure.UpstreamError, mapFollowUpHttpError(418, ""))
     }
 
     // ── History trimming ──────────────────────────────────────────────────────
@@ -292,7 +296,9 @@ private fun canSend(text: String, inFlight: Boolean, cooldownActive: Boolean): B
 private fun errorTextFor(kind: FollowUpErrorKind): String = when (kind) {
     is FollowUpErrorKind.Cooldown   -> "Give me a second…"
     is FollowUpErrorKind.DailyLimit -> "You've used today's questions. Come back tomorrow."
-    is FollowUpErrorKind.NoNetwork  -> "I couldn't reach my brain. Try again?"
+    is FollowUpErrorKind.NoNetwork  -> "I can't connect. Check your internet and try again?"
+    is FollowUpErrorKind.Slow       -> "Dozzie is taking too long. Try again?"
+    is FollowUpErrorKind.Busy       -> "Dozzie's brain is busy right now. Try again?"
 }
 
 // ── New tests: nullable context JSON, canSendFollowUp, buildFollowUpHistory, applyFollowUpOutcome ──
@@ -439,11 +445,254 @@ class HomeChatTest {
         assertNull(result)
     }
 
-    @Test fun `applyFollowUpOutcome UpstreamError treated as NoNetwork`() {
+    @Test fun `applyFollowUpOutcome UpstreamError treated as Busy`() {
         val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking), inFlight = true)
         val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.UpstreamError, "q", { 1 }, {})!!
         val err = result.thread.last() as ChatItem.ErrorMsg
-        assertTrue(err is ChatItem.ErrorMsg)
+        assertEquals(FollowUpErrorKind.Busy, err.kind)
         assertEquals("q", err.retryQuestion)
+    }
+
+    // ── Slow and Busy outcomes ────────────────────────────────────────────────
+
+    @Test fun `applyFollowUpOutcome Slow adds error with retry question`() {
+        val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking), inFlight = true)
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.Slow, "q", { 1 }, {})!!
+        val err = result.thread.last() as ChatItem.ErrorMsg
+        assertEquals(FollowUpErrorKind.Slow, err.kind)
+        assertEquals("q", err.retryQuestion)
+        assertFalse(result.inFlight)
+    }
+
+    @Test fun `applyFollowUpOutcome Busy adds error with retry question`() {
+        val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking), inFlight = true)
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.Busy, "q", { 1 }, {})!!
+        val err = result.thread.last() as ChatItem.ErrorMsg
+        assertEquals(FollowUpErrorKind.Busy, err.kind)
+        assertEquals("q", err.retryQuestion)
+    }
+
+    // ── AssistantMsg defaults ─────────────────────────────────────────────────
+
+    @Test fun `AssistantMsg defaults rating to NONE`() {
+        val msg = ChatItem.AssistantMsg("hi", 1)
+        assertEquals(Rating.NONE, msg.rating)
+    }
+
+    @Test fun `AssistantMsg createdAtMs is recent`() {
+        val before = System.currentTimeMillis()
+        val msg    = ChatItem.AssistantMsg("hi", 1)
+        val after  = System.currentTimeMillis()
+        assertTrue(msg.createdAtMs in before..after)
+    }
+
+    // ── toggleRating ──────────────────────────────────────────────────────────
+
+    @Test fun `toggleRating NONE tapped UP returns UP`() {
+        assertEquals(Rating.UP, toggleRating(Rating.NONE, Rating.UP))
+    }
+
+    @Test fun `toggleRating UP tapped UP returns NONE`() {
+        assertEquals(Rating.NONE, toggleRating(Rating.UP, Rating.UP))
+    }
+
+    @Test fun `toggleRating UP tapped DOWN returns DOWN`() {
+        assertEquals(Rating.DOWN, toggleRating(Rating.UP, Rating.DOWN))
+    }
+
+    // ── applyRating ───────────────────────────────────────────────────────────
+
+    @Test fun `applyRating updates matching ttsId`() {
+        val thread = listOf(
+            ChatItem.UserMsg("q"),
+            ChatItem.AssistantMsg("a", ttsId = 7),
+        )
+        val result = applyRating(thread, 7, Rating.UP)
+        val msg = result[1] as ChatItem.AssistantMsg
+        assertEquals(Rating.UP, msg.rating)
+    }
+
+    @Test fun `applyRating leaves non-matching ttsIds unchanged`() {
+        val thread = listOf(
+            ChatItem.AssistantMsg("a", ttsId = 1),
+            ChatItem.AssistantMsg("b", ttsId = 2),
+        )
+        val result = applyRating(thread, 1, Rating.DOWN)
+        assertEquals(Rating.NONE, (result[1] as ChatItem.AssistantMsg).rating)
+    }
+
+    // ── applyStop ─────────────────────────────────────────────────────────────
+
+    @Test fun `applyStop removes Thinking if last item`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking),
+            inFlight = true,
+        )
+        val result = applyStop(chat)
+        assertEquals(1, result.thread.size)
+        assertFalse(result.inFlight)
+    }
+
+    @Test fun `applyStop is idempotent when last item is not Thinking`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.AssistantMsg("a", 1)),
+            inFlight = false,
+        )
+        val result = applyStop(chat)
+        assertEquals(2, result.thread.size)
+        assertFalse(result.inFlight)
+    }
+
+    @Test fun `applyStop on empty thread just clears inFlight`() {
+        val chat = ChatState(thread = emptyList(), inFlight = true)
+        val result = applyStop(chat)
+        assertTrue(result.thread.isEmpty())
+        assertFalse(result.inFlight)
+    }
+
+    // ── prepareRegenerate ─────────────────────────────────────────────────────
+
+    @Test fun `prepareRegenerate happy path drops last AssistantMsg and adds Thinking`() {
+        val chat = ChatState(
+            thread = listOf(
+                ChatItem.UserMsg("q"),
+                ChatItem.AssistantMsg("a", 1),
+            ),
+        )
+        val (newState, question) = prepareRegenerate(chat)!!
+        assertEquals(2, newState.thread.size)
+        assertEquals(ChatItem.Thinking, newState.thread[1])
+        assertEquals("q", question)
+        assertTrue(newState.inFlight)
+    }
+
+    @Test fun `prepareRegenerate returns null when inFlight`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.AssistantMsg("a", 1)),
+            inFlight = true,
+        )
+        assertNull(prepareRegenerate(chat))
+    }
+
+    @Test fun `prepareRegenerate returns null when cooldown active`() {
+        val chat = ChatState(
+            thread         = listOf(ChatItem.UserMsg("q"), ChatItem.AssistantMsg("a", 1)),
+            cooldownActive = true,
+        )
+        assertNull(prepareRegenerate(chat))
+    }
+
+    @Test fun `prepareRegenerate returns null when last item is not AssistantMsg`() {
+        val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking))
+        assertNull(prepareRegenerate(chat))
+    }
+
+    // ── prepareEdit ───────────────────────────────────────────────────────────
+
+    @Test fun `prepareEdit truncates from last UserMsg and appends new UserMsg plus Thinking`() {
+        // Thread: [UserMsg("original"), AssistantMsg]
+        // Last UserMsg is at index 0; take(0) = [], so result is [UserMsg("edited"), Thinking]
+        val chat = ChatState(
+            thread = listOf(
+                ChatItem.UserMsg("original"),
+                ChatItem.AssistantMsg("first answer", 1),
+            ),
+        )
+        val (newState, question) = prepareEdit(chat, "edited")!!
+        assertEquals(2, newState.thread.size)
+        assertEquals("edited", (newState.thread[0] as ChatItem.UserMsg).text)
+        assertEquals(ChatItem.Thinking, newState.thread[1])
+        assertEquals("edited", question)
+        assertTrue(newState.inFlight)
+    }
+
+    @Test fun `prepareEdit keeps history before the edited message`() {
+        val chat = ChatState(
+            thread = listOf(
+                ChatItem.UserMsg("q1"),
+                ChatItem.AssistantMsg("a1", 1),
+                ChatItem.UserMsg("q2"),
+                ChatItem.AssistantMsg("a2", 2),
+            ),
+        )
+        val (newState, _) = prepareEdit(chat, "q2 edited")!!
+        // Keeps q1, a1; replaces q2, a2 with q2edited + Thinking
+        assertEquals(4, newState.thread.size)
+        assertEquals("q1", (newState.thread[0] as ChatItem.UserMsg).text)
+        assertEquals("a1", (newState.thread[1] as ChatItem.AssistantMsg).text)
+        assertEquals("q2 edited", (newState.thread[2] as ChatItem.UserMsg).text)
+        assertEquals(ChatItem.Thinking, newState.thread[3])
+    }
+
+    @Test fun `prepareEdit returns null when inFlight`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.AssistantMsg("a", 1)),
+            inFlight = true,
+        )
+        assertNull(prepareEdit(chat, "new"))
+    }
+
+    @Test fun `prepareEdit returns null when no UserMsg in thread`() {
+        val chat = ChatState(thread = listOf(ChatItem.AssistantMsg("a", 1)))
+        assertNull(prepareEdit(chat, "new"))
+    }
+
+    // ── replyAgeLabel ─────────────────────────────────────────────────────────
+
+    @Test fun `replyAgeLabel returns just now for sub-minute diff`() {
+        val now = System.currentTimeMillis()
+        assertEquals("just now", replyAgeLabel(now - 30_000L, now))
+        assertEquals("just now", replyAgeLabel(now, now))
+    }
+
+    @Test fun `replyAgeLabel returns Nm ago for under 1 hour`() {
+        val now = System.currentTimeMillis()
+        assertEquals("5m ago", replyAgeLabel(now - 5 * 60_000L, now))
+        assertEquals("59m ago", replyAgeLabel(now - 59 * 60_000L, now))
+    }
+
+    @Test fun `replyAgeLabel returns Nh ago for under 24 hours`() {
+        val now = System.currentTimeMillis()
+        assertEquals("1h ago", replyAgeLabel(now - 60 * 60_000L, now))
+        assertEquals("3h ago", replyAgeLabel(now - 3 * 60 * 60_000L, now))
+    }
+
+    @Test fun `replyAgeLabel returns date for 24h or more`() {
+        val now = System.currentTimeMillis()
+        val label = replyAgeLabel(now - 25 * 60 * 60_000L, now)
+        // Should contain a month abbreviation and day number — not "ago"
+        assertFalse("should not contain 'ago'", label.contains("ago"))
+    }
+
+    // ── Error mapping for SocketTimeout and 5xx ───────────────────────────────
+
+    @Test fun `SocketTimeoutException maps to Slow`() = runBlocking {
+        val fake = object : FollowUpApiService {
+            override suspend fun followUp(request: FollowUpRequest): FollowUpResponse {
+                throw java.net.SocketTimeoutException("connect timed out")
+            }
+        }
+        val result = FollowUpRepository(fake).followUp("q", null, emptyList())
+        assertEquals(FollowUpOutcome.Failure.Slow, result)
+    }
+
+    @Test fun `InterruptedIOException maps to Slow`() = runBlocking {
+        val fake = object : FollowUpApiService {
+            override suspend fun followUp(request: FollowUpRequest): FollowUpResponse {
+                throw java.io.InterruptedIOException("timeout")
+            }
+        }
+        val result = FollowUpRepository(fake).followUp("q", null, emptyList())
+        assertEquals(FollowUpOutcome.Failure.Slow, result)
+    }
+
+    @Test fun `UnknownHostException maps to NoNetwork`() = runBlocking {
+        val fake = object : FollowUpApiService {
+            override suspend fun followUp(request: FollowUpRequest): FollowUpResponse {
+                throw java.net.UnknownHostException("No address associated with hostname")
+            }
+        }
+        val result = FollowUpRepository(fake).followUp("q", null, emptyList())
+        assertEquals(FollowUpOutcome.Failure.NoNetwork, result)
     }
 }

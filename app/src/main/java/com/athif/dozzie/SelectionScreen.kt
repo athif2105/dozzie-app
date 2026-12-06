@@ -66,8 +66,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
@@ -1206,115 +1213,166 @@ private fun MinimizeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 
 @Composable
-private fun FollowUpInputPill(
+internal fun FollowUpInputPill(
     modifier:       Modifier = Modifier,
     inFlight:       Boolean = false,
     cooldownActive: Boolean = false,
+    editingText:    String? = null,
     onSend:         (String) -> Unit = {},
+    onStop:         () -> Unit = {},
+    onCancelEdit:   () -> Unit = {},
 ) {
     var text    by remember { mutableStateOf("") }
     val hasText = text.isNotBlank()
     val canSend = hasText && !inFlight && !cooldownActive && text.length <= 1000
+    val focusRequester = remember { FocusRequester() }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
-            .background(Color.White, RoundedCornerShape(50)),
-    ) {
-        BasicTextField(
-            value         = text,
-            onValueChange = {
-                if (it.length <= 1000) text = it
-            },
-            singleLine    = true,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                imeAction = androidx.compose.ui.text.input.ImeAction.Send,
-            ),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                onSend = { if (canSend) { onSend(text.trim()); text = "" } },
-            ),
-            textStyle = androidx.compose.ui.text.TextStyle(
-                fontFamily = Nunito,
-                fontSize   = 16.sp,
-                color      = SheetText,
-            ),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(OrangeBorder),
-            modifier    = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 22.dp, end = 60.dp)
-                .fillMaxWidth()
-                ,
-            decorationBox = { inner ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (!hasText) {
-                        Text(
-                            text       = "Ask Dozzie about this",
-                            color      = SheetCaption,
-                            fontSize   = 16.sp,
-                            fontFamily = Nunito,
-                            maxLines   = 1,
-                        )
-                    }
-                    inner()
-                }
-            },
-        )
-        // Char counter when approaching limit
-        if (text.length > 900) {
-            Text(
-                text     = "${text.length}/1000",
-                color    = if (text.length >= 1000) Color.Red else SheetCaption,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 56.dp, bottom = 6.dp),
-            )
+    LaunchedEffect(editingText) {
+        if (editingText != null) {
+            text = editingText
+            delay(50L)
+            focusRequester.requestFocus()
         }
-        // Send / mic button
+    }
+
+    Column(modifier = modifier) {
+        // "Editing message" chip — reserves no space when hidden (AnimatedVisibility)
+        AnimatedVisibility(visible = editingText != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text       = "Editing message",
+                    fontSize   = 12.sp,
+                    fontFamily = Nunito,
+                    color      = SheetCaption,
+                    modifier   = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                        ) { onCancelEdit() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Close, "Cancel editing", tint = SheetCaption, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
         Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp)
-                .size(40.dp)
-                .background(
-                    if (hasText && canSend) OrangeBorder
-                    else if (hasText) OrangeBorder.copy(alpha = 0.4f)
-                    else OrangeBorder,
-                    CircleShape,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication        = null,
-                    enabled           = !inFlight && !cooldownActive,
-                ) {
-                    if (canSend) { onSend(text.trim()); text = "" }
-                },
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .height(60.dp)
+                .shadow(elevation = 12.dp, shape = RoundedCornerShape(50), spotColor = Color.Black.copy(alpha = 0.30f))
+                .background(Color.White, RoundedCornerShape(50)),
         ) {
-            androidx.compose.animation.AnimatedContent(
-                targetState = hasText,
-                transitionSpec = {
-                    androidx.compose.animation.fadeIn(tween(150)) togetherWith
-                        androidx.compose.animation.fadeOut(tween(150))
+            BasicTextField(
+                value         = text,
+                onValueChange = {
+                    if (it.length <= 1000) text = it
                 },
-                label = "sendMicSwap",
-            ) { showSend ->
-                if (showSend) {
-                    Icon(
-                        imageVector        = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        tint               = Color.White,
-                        modifier           = Modifier.size(18.dp),
+                singleLine    = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSend = { if (canSend) { onSend(text.trim()); text = "" } },
+                ),
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    fontFamily = Nunito,
+                    fontSize   = 16.sp,
+                    color      = SheetText,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(OrangeBorder),
+                modifier    = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 22.dp, end = 60.dp)
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (!hasText) {
+                            Text(
+                                text       = "Ask Dozzie about this",
+                                color      = SheetCaption,
+                                fontSize   = 16.sp,
+                                fontFamily = Nunito,
+                                maxLines   = 1,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (text.length > 900) {
+                Text(
+                    text     = "${text.length}/1000",
+                    color    = if (text.length >= 1000) Color.Red else SheetCaption,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 56.dp, bottom = 6.dp),
+                )
+            }
+            // Send / stop / mic button — stop is always enabled
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .size(40.dp)
+                    .background(
+                        if (inFlight || canSend) OrangeBorder else Color(0xFF9FABB9),
+                        CircleShape,
                     )
-                } else {
-                    Icon(
-                        imageVector        = Icons.Outlined.Mic,
-                        contentDescription = "Mic",
-                        tint               = Color.White,
-                        modifier           = Modifier.size(20.dp),
-                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication        = null,
+                        enabled           = inFlight || canSend,
+                    ) {
+                        when {
+                            inFlight -> onStop()
+                            canSend  -> { onSend(text.trim()); text = "" }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = when {
+                        inFlight -> "stop"
+                        hasText  -> "send"
+                        else     -> "mic"
+                    },
+                    transitionSpec = {
+                        androidx.compose.animation.fadeIn(tween(150)) togetherWith
+                            androidx.compose.animation.fadeOut(tween(150))
+                    },
+                    label = "sendMicSwap",
+                ) { state ->
+                    when (state) {
+                        "stop" -> Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .background(Color.White, RoundedCornerShape(2.dp)),
+                        )
+                        "send" -> Icon(
+                            imageVector        = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send",
+                            tint               = Color.White,
+                            modifier           = Modifier.size(18.dp),
+                        )
+                        else   -> Icon(
+                            imageVector        = Icons.Outlined.Mic,
+                            contentDescription = "Mic",
+                            tint               = Color.White,
+                            modifier           = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1330,6 +1388,27 @@ private fun SmallPetAvatar(petId: String, modifier: Modifier = Modifier) {
             "fox"      -> FoxHeadAvatar(Modifier.fillMaxSize())
             else       -> KoalaHeadAvatar(Modifier.fillMaxSize())
         }
+    }
+}
+
+@Composable
+private fun ActionIconButton(
+    icon:               androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint:               Color,
+    onClick:            () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication        = null,
+            ) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(imageVector = icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -1371,10 +1450,19 @@ internal fun ChatBubble(
     speaker:           DozzieSpeaker?,
     onRetryFollowUp:   (String) -> Unit,
     onSpeakBubble:     (Int, String) -> Unit,
+    isLatestAssistant: Boolean = false,
+    isLatestUser:      Boolean = false,
+    inFlight:          Boolean = false,
+    cooldownActive:    Boolean = false,
+    onCopy:            (String) -> Unit = {},
+    onRegen:           () -> Unit = {},
+    onRate:            (Int, Rating) -> Unit = { _, _ -> },
+    onEdit:            () -> Unit = {},
+    nowMs:             Long = 0L,
 ) {
     when (item) {
         is ChatItem.UserMsg -> {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                 Text(
                     text       = item.text,
                     color      = Color.White,
@@ -1386,6 +1474,27 @@ internal fun ChatBubble(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                         .widthIn(max = 260.dp),
                 )
+                if (isLatestUser && !inFlight) {
+                    Row(
+                        modifier = Modifier.padding(end = 2.dp, top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
+                        ActionIconButton(
+                            icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = if (copied) "Copied" else "Copy",
+                            tint               = SheetCaption,
+                            onClick            = { onCopy(item.text); copied = true },
+                        )
+                        ActionIconButton(
+                            icon               = Icons.Outlined.Edit,
+                            contentDescription = "Edit message",
+                            tint               = SheetCaption,
+                            onClick            = onEdit,
+                        )
+                    }
+                }
             }
         }
         is ChatItem.AssistantMsg -> {
@@ -1406,7 +1515,6 @@ internal fun ChatBubble(
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                             .widthIn(max = 260.dp),
                     ) {
-                        // Highlight the word being spoken
                         val hs = if (isSpeaking) chatSpeakerHs else null
                         Text(
                             text       = buildHighlightedSegment(item.text, 0, hs),
@@ -1415,25 +1523,58 @@ internal fun ChatBubble(
                             lineHeight  = 22.sp,
                         )
                     }
-                    // Speaker button (small, below bubble)
-                    if (speaker != null) {
-                        Box(
-                            modifier = Modifier
-                                .padding(start = 4.dp, top = 2.dp)
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication        = null,
-                                ) { onSpeakBubble(item.ttsId, item.text) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector        = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
+                    // Action row: copy, speaker, thumbs up/down, regenerate (latest only), age
+                    Row(
+                        modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
+                        ActionIconButton(
+                            icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = if (copied) "Copied" else "Copy",
+                            tint               = SheetCaption,
+                            onClick            = { onCopy(item.text); copied = true },
+                        )
+                        if (speaker != null) {
+                            ActionIconButton(
+                                icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
                                                      else Icons.AutoMirrored.Outlined.VolumeUp,
-                                contentDescription = if (isSpeaking) "Stop" else "Read aloud",
+                                contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
                                 tint               = if (isSpeaking) OrangeBorder else SheetCaption,
-                                modifier           = Modifier.size(16.dp),
+                                onClick            = { onSpeakBubble(item.ttsId, item.text) },
+                            )
+                        }
+                        ActionIconButton(
+                            icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
+                                                 else Icons.Outlined.ThumbUp,
+                            contentDescription = "Thumbs up",
+                            tint               = if (item.rating == Rating.UP) OrangeBorder else SheetCaption,
+                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
+                        )
+                        ActionIconButton(
+                            icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
+                                                 else Icons.Outlined.ThumbDown,
+                            contentDescription = "Thumbs down",
+                            tint               = if (item.rating == Rating.DOWN) OrangeBorder else SheetCaption,
+                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
+                        )
+                        if (isLatestAssistant && !inFlight && !cooldownActive) {
+                            ActionIconButton(
+                                icon               = Icons.Outlined.Refresh,
+                                contentDescription = "Regenerate",
+                                tint               = SheetCaption,
+                                onClick            = onRegen,
+                            )
+                        }
+                        if (nowMs > 0L && item.createdAtMs > 0L) {
+                            Text(
+                                text       = replyAgeLabel(item.createdAtMs, nowMs),
+                                fontSize   = 11.sp,
+                                fontFamily = Nunito,
+                                color      = SheetCaption.copy(alpha = 0.6f),
+                                maxLines   = 1,
+                                modifier   = Modifier.padding(start = 2.dp),
                             )
                         }
                     }
@@ -1441,6 +1582,8 @@ internal fun ChatBubble(
             }
         }
         is ChatItem.Thinking -> {
+            var showStillThinking by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { delay(8_000L); showStillThinking = true }
             Row(
                 verticalAlignment = Alignment.Bottom,
                 modifier          = Modifier.fillMaxWidth(),
@@ -1455,8 +1598,18 @@ internal fun ChatBubble(
                         .background(Color(0xFFF5F3F0), RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    if (animEnabled) ThinkingDots()
-                    else Text("…", fontSize = 15.sp, fontFamily = Nunito, color = SheetCaption)
+                    Column {
+                        if (animEnabled) ThinkingDots()
+                        else Text("…", fontSize = 15.sp, fontFamily = Nunito, color = SheetCaption)
+                        // Alpha-only toggle: space is always reserved so there is no layout jump
+                        Text(
+                            text       = "Still thinking, this can take a moment.",
+                            fontSize   = 12.sp,
+                            fontFamily = Nunito,
+                            color      = SheetCaption,
+                            modifier   = Modifier.alpha(if (showStillThinking) 1f else 0f),
+                        )
+                    }
                 }
             }
         }
@@ -1473,7 +1626,9 @@ internal fun ChatBubble(
                 val errorText = when (item.kind) {
                     is FollowUpErrorKind.Cooldown   -> "Give me a second…"
                     is FollowUpErrorKind.DailyLimit -> "You've used today's questions. Come back tomorrow."
-                    is FollowUpErrorKind.NoNetwork  -> "I couldn't reach my brain. Try again?"
+                    is FollowUpErrorKind.NoNetwork  -> "I can't connect. Check your internet and try again?"
+                    is FollowUpErrorKind.Slow       -> "Dozzie is taking too long. Try again?"
+                    is FollowUpErrorKind.Busy       -> "Dozzie's brain is busy right now. Try again?"
                 }
                 Column {
                     Box(
@@ -1525,6 +1680,10 @@ internal fun ResultScreen(
     followUpCooldownActive: Boolean = false,
     onSendFollowUp:         (String) -> Unit = {},
     onRetryFollowUp:        (String) -> Unit = {},
+    onStopFollowUp:         () -> Unit = {},
+    onRegenFollowUp:        () -> Unit = {},
+    onRateFollowUp:         (Int, Rating) -> Unit = { _, _ -> },
+    onEditFollowUp:         (String) -> Unit = {},
 ) {
     val density   = LocalDensity.current
     val context   = LocalContext.current
@@ -1547,6 +1706,9 @@ internal fun ResultScreen(
     // Which chat bubble ttsId is currently speaking (null = main result or not speaking)
     var chatSpeakingTtsId by remember { mutableStateOf<Int?>(null) }
     var chatSpeakerHs     by remember { mutableStateOf<HighlightState?>(null) }
+    var editingFollowUp   by remember { mutableStateOf<String?>(null) }
+    var nowMs             by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000L); nowMs = System.currentTimeMillis() } }
     DisposableEffect(speaker) {
         speaker?.callback = object : DozzieSpeakerCallback {
             override fun onPreparing() {
@@ -1749,13 +1911,23 @@ internal fun ResultScreen(
 
             // Input pill
             FollowUpInputPill(
-                modifier               = Modifier
+                modifier       = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 12.dp, end = 12.dp, bottom = 28.dp)
                     .graphicsLayer { alpha = entranceProgress },
                 inFlight       = followUpInFlight,
                 cooldownActive = followUpCooldownActive,
-                onSend         = onSendFollowUp,
+                editingText    = editingFollowUp,
+                onSend         = { q ->
+                    if (editingFollowUp != null) {
+                        onEditFollowUp(q)
+                        editingFollowUp = null
+                    } else {
+                        onSendFollowUp(q)
+                    }
+                },
+                onStop         = onStopFollowUp,
+                onCancelEdit   = { editingFollowUp = null },
             )
 
             // Sheet
@@ -1886,7 +2058,9 @@ internal fun ResultScreen(
                                         .fillMaxWidth()
                                         .padding(start = 4.dp, end = 4.dp),
                                 ) {
-                                    for (item in chatThread) {
+                                    val lastAssistantIdx = chatThread.indexOfLast { it is ChatItem.AssistantMsg }
+                                    val lastUserIdx      = chatThread.indexOfLast { it is ChatItem.UserMsg }
+                                    for ((idx, item) in chatThread.withIndex()) {
                                         ChatBubble(
                                             item              = item,
                                             petId             = petId,
@@ -1913,6 +2087,17 @@ internal fun ResultScreen(
                                                     )
                                                 }
                                             },
+                                            isLatestAssistant = idx == lastAssistantIdx,
+                                            isLatestUser      = idx == lastUserIdx,
+                                            inFlight          = followUpInFlight,
+                                            cooldownActive    = followUpCooldownActive,
+                                            onCopy            = { text -> clipboard.setText(AnnotatedString(text)) },
+                                            onRegen           = onRegenFollowUp,
+                                            onRate            = onRateFollowUp,
+                                            onEdit            = {
+                                                if (item is ChatItem.UserMsg) editingFollowUp = item.text
+                                            },
+                                            nowMs             = nowMs,
                                         )
                                         Spacer(Modifier.height(8.dp))
                                     }

@@ -19,6 +19,7 @@ import java.util.TimeZone
 data class SavedMessage(
     @SerializedName("role") val role: String,  // "user" | "assistant"
     @SerializedName("text") val text: String,
+    @SerializedName("at")   val at:   Long?  = null,
 )
 
 data class SavedChat(
@@ -46,7 +47,7 @@ internal fun toSaved(id: String, thread: List<ChatItem>, now: Long): SavedChat {
     val messages = thread.mapNotNull { item ->
         when (item) {
             is ChatItem.UserMsg      -> SavedMessage("user",      item.text)
-            is ChatItem.AssistantMsg -> SavedMessage("assistant", item.text)
+            is ChatItem.AssistantMsg -> SavedMessage("assistant", item.text, at = item.createdAtMs)
             else -> null
         }
     }.takeLast(100)
@@ -74,7 +75,11 @@ internal fun toThread(saved: SavedChat, ttsIdSupplier: () -> Int): List<ChatItem
     saved.messages.mapNotNull { msg ->
         when (msg.role) {
             "user"      -> ChatItem.UserMsg(msg.text)
-            "assistant" -> ChatItem.AssistantMsg(msg.text, ttsIdSupplier())
+            "assistant" -> ChatItem.AssistantMsg(
+                text        = msg.text,
+                ttsId       = ttsIdSupplier(),
+                createdAtMs = msg.at ?: saved.updatedAt,
+            )
             else        -> null
         }
     }

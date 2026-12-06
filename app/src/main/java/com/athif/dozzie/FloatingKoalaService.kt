@@ -1000,7 +1000,7 @@ class FloatingKoalaService : Service() {
                 onCancelCleanup   = { cs ->
                     val r = circleState as? CircleState.Result
                     if (r != null && gen == followUpGen)
-                        circleState = r.copy(chat = cs.copy(thread = cs.thread.dropLast(1), inFlight = false))
+                        circleState = r.copy(chat = applyStop(cs))
                 },
                 onCooldownExpired = {
                     serviceScope.launch {
@@ -1046,6 +1046,60 @@ class FloatingKoalaService : Service() {
         launchHomeChatJob(question)
     }
 
+    internal fun stopHomeChat() {
+        ++homeChatGen
+        homeChatJob?.cancel()
+        homeChatJob = null
+        homeChat = applyStop(homeChat)
+    }
+
+    internal fun stopFollowUp() {
+        ++followUpGen
+        followUpJob?.cancel()
+        followUpJob = null
+        val cs = circleState as? CircleState.Result ?: return
+        circleState = cs.copy(chat = applyStop(cs.chat))
+    }
+
+    internal fun regenerateHomeChat() {
+        val (newState, question) = prepareRegenerate(homeChat) ?: return
+        homeChat = newState
+        launchHomeChatJob(question)
+    }
+
+    internal fun regenerateFollowUp() {
+        val cs = circleState as? CircleState.Result ?: return
+        val (newState, question) = prepareRegenerate(cs.chat) ?: return
+        circleState = cs.copy(chat = newState)
+        launchFollowUpJob(question)
+    }
+
+    internal fun rateHomeChat(ttsId: Int, r: Rating) {
+        homeChat = homeChat.copy(thread = applyRating(homeChat.thread, ttsId, r))
+    }
+
+    internal fun rateFollowUp(ttsId: Int, r: Rating) {
+        val cs = circleState as? CircleState.Result ?: return
+        circleState = cs.copy(chat = cs.chat.copy(thread = applyRating(cs.chat.thread, ttsId, r)))
+    }
+
+    internal fun editHomeChat(newText: String) {
+        val (newState, question) = prepareEdit(homeChat, newText) ?: return
+        val chatId = homeChat.chatId ?: java.util.UUID.randomUUID().toString()
+        homeChat = newState.copy(chatId = chatId)
+        val snapId     = chatId
+        val snapThread = homeChat.thread
+        serviceScope.launch { historyStore.save(toSaved(snapId, snapThread, System.currentTimeMillis())) }
+        launchHomeChatJob(question)
+    }
+
+    internal fun editFollowUp(newText: String) {
+        val cs = circleState as? CircleState.Result ?: return
+        val (newState, question) = prepareEdit(cs.chat, newText) ?: return
+        circleState = cs.copy(chat = newState)
+        launchFollowUpJob(question)
+    }
+
     /** Cancel any in-flight request and reset homeChat to [state]. */
     private fun resetHomeChat(state: ChatState = ChatState()) {
         homeChatJob?.cancel()
@@ -1086,7 +1140,7 @@ class FloatingKoalaService : Service() {
                 isGenCurrent      = { gen == homeChatGen },
                 onCancelCleanup   = { cs ->
                     if (gen == homeChatGen)
-                        homeChat = cs.copy(thread = cs.thread.dropLast(1), inFlight = false)
+                        homeChat = applyStop(cs)
                 },
                 onCooldownExpired = {
                     serviceScope.launch {
@@ -1319,12 +1373,20 @@ class FloatingKoalaService : Service() {
                         speaker            = speaker,
                         onSendFollowUp     = { q -> startFollowUp(q) },
                         onRetryFollowUp    = { q -> retryFollowUp(q) },
+                        onStopFollowUp     = { stopFollowUp() },
+                        onRegenFollowUp    = { regenerateFollowUp() },
+                        onRateFollowUp     = { ttsId, r -> rateFollowUp(ttsId, r) },
+                        onEditFollowUp     = { text -> editFollowUp(text) },
                         homeChatThread     = homeChat.thread,
                         homeChatChatId     = homeChat.chatId,
                         homeChatInFlight   = homeChat.inFlight,
                         homeChatCooldown   = homeChat.cooldownActive,
                         onSendHomeChat     = { q -> startHomeChat(q) },
                         onRetryHomeChat    = { q -> retryHomeChat(q) },
+                        onStopHomeChat     = { stopHomeChat() },
+                        onRegenHomeChat    = { regenerateHomeChat() },
+                        onRateHomeChat     = { ttsId, r -> rateHomeChat(ttsId, r) },
+                        onEditHomeChat     = { text -> editHomeChat(text) },
                         savedChats         = savedChats,
                         onNewHomeChat      = { startNewHomeChat() },
                         onLoadHomeChat     = { saved -> loadHomeChat(saved) },
