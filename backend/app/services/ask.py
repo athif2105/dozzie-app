@@ -130,12 +130,17 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
     # 1. Strip ```json … ``` fences
     fenced = re.sub(r"^```[a-zA-Z]*\n?", "", text)
     fenced = re.sub(r"\n?```$", "", fenced).strip()
+    def _clean_dict(d: dict) -> dict:
+        if "reply" in d:
+            d["reply"] = clean_reply(d["reply"])
+        return d
+
     try:
         result = json.loads(fenced)
         if isinstance(result, dict):
             result.pop("reasoning", None)
             result.pop("reasoning_content", None)
-            return result
+            return _clean_dict(result)
     except json.JSONDecodeError:
         pass
 
@@ -148,7 +153,7 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
             if isinstance(result, dict):
                 result.pop("reasoning", None)
                 result.pop("reasoning_content", None)
-                return result
+                return _clean_dict(result)
         except json.JSONDecodeError:
             pass
 
@@ -161,6 +166,8 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
             salvaged[field] = m.group(1)
     if salvaged:
         salvaged.setdefault("headline", "")
+        if "reply" in salvaged:
+            salvaged["reply"] = clean_reply(salvaged["reply"])
         return salvaged
 
     # 4. Nothing useful — guard against raw JSON leaking into the card
@@ -170,10 +177,34 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
 
     # For chat/follow-up, plain text is fine as long as it has no JSON braces
     if "{" not in raw and "}" not in raw:
-        return {"reply": raw}
+        return {"reply": clean_reply(raw)}
 
     logger.warning("ILMU reply unparseable (chat): %r", raw[:500])
     return {"reply": _FRIENDLY_FALLBACK}
+
+
+def clean_reply(text: str) -> str:
+    """Remove em/en dashes from conversational reply text.
+
+    Rules:
+    - " — ", " – ", " -- " → ", "
+    - Remaining "—" or "–" → ", "
+    - Clean up: ",," → ",", ".," → ".", double spaces → single
+    - Hyphenated words (e.g. well-known) are untouched — only ASCII hyphens
+      surrounded by word characters on both sides are left alone.
+    """
+    import re
+
+    s = text
+    # Spaced variants first (preserves word-boundary hyphens)
+    s = s.replace(" — ", ", ").replace(" – ", ", ").replace(" -- ", ", ")
+    # Bare em/en dashes
+    s = s.replace("—", ", ").replace("–", ", ")
+    # Tidy up artefacts
+    s = re.sub(r",\s*,", ",", s)
+    s = re.sub(r"\.\s*,", ".", s)
+    s = re.sub(r"  +", " ", s)
+    return s.strip()
 
 
 def _system_prompt() -> str:
@@ -378,7 +409,8 @@ def _followup_system_prompt(question: str, context: dict) -> str:
         "- Default 1-3 short sentences; never more than 5 unless the user explicitly asks for detail.\n"
         "- If the user is annoyed or swears, say a short 'fair enough' and fix the issue; don't over-apologise.\n"
         "- Light humour is fine, but sparingly; at most one emoji per reply, often none.\n"
-        "- Do not start consecutive replies the same way.\n\n"
+        "- Do not start consecutive replies the same way.\n"
+        "- Never use em dashes (—) or en dashes (–). Use a full stop, a comma, or start a new short sentence instead. Do not use semicolons or long dash-like symbols to join sentences.\n\n"
         "NEVER REPEAT: Do not restate the original text, translation or meaning from context unless the user asks."
         " Answer only the new question. Do not repeat anything that history already answered.\n\n"
         "LIVE FACTS: You cannot browse the internet."
@@ -467,4 +499,4 @@ async def call_followup(
     )
 
     raw_text = data["choices"][0]["message"]["content"]
-    return {"reply": raw_text}
+    return {"reply": clean_reply(raw_text)}

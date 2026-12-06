@@ -256,6 +256,38 @@ def test_prompt_with_context_hi_bro_has_screen_line():
     assert "Want me to explain anything on your screen?" in prompt
 
 
+# ── 10. clean_reply ──────────────────────────────────────────────────────────
+
+def test_clean_reply_em_dash_with_spaces():
+    assert ask_service.clean_reply("Hello — world") == "Hello, world"
+
+
+def test_clean_reply_em_dash_without_spaces():
+    assert ask_service.clean_reply("Hello—world") == "Hello, world"
+
+
+def test_clean_reply_en_dash_with_spaces():
+    assert ask_service.clean_reply("one – two") == "one, two"
+
+
+def test_clean_reply_double_hyphen():
+    assert ask_service.clean_reply("one -- two") == "one, two"
+
+
+def test_clean_reply_hyphenated_word_untouched():
+    result = ask_service.clean_reply("well-known T-shirt re-enter")
+    assert result == "well-known T-shirt re-enter"
+
+
+def test_clean_reply_no_dashes_unchanged():
+    text = "It means hello. A polite greeting in Tamil."
+    assert ask_service.clean_reply(text) == text
+
+
+def test_clean_reply_empty_string():
+    assert ask_service.clean_reply("") == ""
+
+
 def test_prompt_with_partial_context_includes_present_fields():
     partial = {"original": "வணக்கம்", "english": "", "meaning": "", "language": "Tamil"}
     prompt = ask_service._followup_system_prompt("What?", partial)
