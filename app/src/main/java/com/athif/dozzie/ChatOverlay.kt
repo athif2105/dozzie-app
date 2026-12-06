@@ -283,7 +283,7 @@ internal fun DozzieChatOverlay(
             enter   = fadeIn(tween(220)),
             exit    = fadeOut(tween(220)),
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xEBFFFFFF)))
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xEBE9EEF4)))
         }
 
         // Greeting — fades in just after the frost lands; crossfades out when
@@ -897,7 +897,7 @@ private fun ChatsDrawer(
                 value         = searchText,
                 onValueChange = { searchText = it },
                 singleLine    = true,
-                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = KoalaDark),
+                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
                 cursorBrush   = SolidColor(WordOrange),
                 modifier      = Modifier.weight(1f),
                 decorationBox = { inner ->
@@ -906,7 +906,7 @@ private fun ChatsDrawer(
                             Text(
                                 text       = "Search chats",
                                 fontFamily = Nunito,
-                                fontSize   = 14.sp,
+                                fontSize   = 16.sp,
                                 color      = MutedText.copy(alpha = 0.6f),
                             )
                         }
@@ -978,7 +978,7 @@ private fun ChatsDrawer(
                                 text       = group.label,
                                 fontFamily = Nunito,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize   = 11.sp,
+                                fontSize   = 13.sp,
                                 color      = MutedText.copy(alpha = 0.6f),
                                 modifier   = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
                             )
@@ -1059,7 +1059,7 @@ private fun ChatsDrawer(
                                             text       = chat.title.ifBlank { "Untitled" },
                                             fontFamily = Nunito,
                                             fontWeight = FontWeight.Medium,
-                                            fontSize   = 15.sp,
+                                            fontSize   = 16.sp,
                                             color      = KoalaDark,
                                             maxLines   = 1,
                                             overflow   = TextOverflow.Ellipsis,
@@ -1146,7 +1146,7 @@ private fun ChatsDrawer(
                             value         = renameDialogText,
                             onValueChange = { if (it.length <= 40) renameDialogText = it },
                             singleLine    = true,
-                            textStyle     = TextStyle(fontFamily = Nunito, fontSize = 15.sp, color = KoalaDark),
+                            textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
                             cursorBrush   = SolidColor(WordOrange),
                             modifier      = Modifier
                                 .fillMaxWidth()
@@ -1477,7 +1477,7 @@ private fun ChatInputBar(
                     value           = text,
                     onValueChange   = { text = it },
                     maxLines        = 5,
-                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 15.sp, color = KoalaDark),
+                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 17.sp, color = KoalaDark),
                     cursorBrush     = SolidColor(WordOrange),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { trySend() }),
@@ -1491,7 +1491,7 @@ private fun ChatInputBar(
                                 Text(
                                     text       = "Ask anything…",
                                     fontFamily = Nunito,
-                                    fontSize   = 15.sp,
+                                    fontSize   = 17.sp,
                                     color      = MutedText.copy(alpha = 0.55f),
                                 )
                             }
@@ -1584,7 +1584,7 @@ private fun QuickActionsRow(
                     text       = action.label,
                     fontFamily = Nunito,
                     fontWeight = FontWeight.Bold,
-                    fontSize   = 14.sp,
+                    fontSize   = 15.sp,
                     color      = KoalaDark,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis,

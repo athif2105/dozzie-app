@@ -1707,8 +1707,16 @@ internal fun ChatBubble(
 
 // ── HomeGlass bubble — home-chat variant (no avatar, white card, tap-reveal card) ──
 
+private object HomeChatType {
+    val msgText   = 17.sp;  val msgLine    = 26.sp  // body text in user and reply bubbles
+    val timeLabel = 12.sp                            // action-row age + tap-card date line
+    val cardBtn   = 14.sp                            // tap-card Copy / Edit buttons
+    val stillThink = 13.sp                           // "Still thinking…"
+    val errorText  = 15.sp                           // error bubble text
+}
+
 private val HomeGlassBubbleBg     = Color.White
-private val HomeGlassBubbleBorder = Color(0xFFEFEBE7)
+private val HomeGlassBubbleBorder = Color(0xFFDDE3EA)
 private val HomeGlassIconTint     = Color(0xFF8A94A0)
 
 @Composable
@@ -1751,9 +1759,9 @@ private fun HomeGlassBubble(
                     Text(
                         text       = item.text,
                         color      = Color.White,
-                        fontSize   = 15.sp,
+                        fontSize   = HomeChatType.msgText,
                         fontFamily = Nunito,
-                        lineHeight  = 22.sp,
+                        lineHeight  = HomeChatType.msgLine,
                         softWrap    = true,
                         modifier   = Modifier
                             .background(
@@ -1765,7 +1773,7 @@ private fun HomeGlassBubble(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication        = null,
                             ) { onToggleCard() }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
                 // Tap card — appears below (or above when isLatestUser and near bottom)
@@ -1778,7 +1786,7 @@ private fun HomeGlassBubble(
                     Box(
                         modifier = Modifier
                             .padding(top = 4.dp)
-                            .widthIn(min = 170.dp)
+                            .widthIn(min = 200.dp)
                             .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
@@ -1821,7 +1829,7 @@ private fun HomeGlassBubble(
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             text       = if (localCopied) "Copied" else "Copy",
-                                            fontSize   = 13.sp,
+                                            fontSize   = HomeChatType.cardBtn,
                                             fontFamily = Nunito,
                                             fontWeight = FontWeight.Medium,
                                             color      = KoalaDark,
@@ -1857,7 +1865,7 @@ private fun HomeGlassBubble(
                                             Spacer(Modifier.width(5.dp))
                                             Text(
                                                 text       = "Edit",
-                                                fontSize   = 13.sp,
+                                                fontSize   = HomeChatType.cardBtn,
                                                 fontFamily = Nunito,
                                                 fontWeight = FontWeight.Medium,
                                                 color      = KoalaDark,
@@ -1876,18 +1884,18 @@ private fun HomeGlassBubble(
             Column(modifier = Modifier.fillMaxWidth(0.88f)) {
                 Box(
                     modifier = Modifier
-                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
                         .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
                         .background(HomeGlassBubbleBg)
                         .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     val hs = if (isSpeaking) chatSpeakerHs else null
                     Text(
                         text       = buildHighlightedSegment(item.text, 0, hs),
-                        fontSize   = 15.sp,
+                        fontSize   = HomeChatType.msgText,
                         fontFamily = Nunito,
-                        lineHeight  = 22.sp,
+                        lineHeight  = HomeChatType.msgLine,
                         color      = KoalaDark,
                     )
                 }
@@ -1938,7 +1946,7 @@ private fun HomeGlassBubble(
                     if (nowMs > 0L && item.createdAtMs > 0L) {
                         Text(
                             text       = replyAgeLabel(item.createdAtMs, nowMs),
-                            fontSize   = 11.sp,
+                            fontSize   = HomeChatType.timeLabel,
                             fontFamily = Nunito,
                             color      = HomeGlassIconTint.copy(alpha = 0.7f),
                             maxLines   = 1,
@@ -1954,18 +1962,18 @@ private fun HomeGlassBubble(
             Column(modifier = Modifier.fillMaxWidth(0.88f)) {
                 Box(
                     modifier = Modifier
-                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
                         .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
                         .background(HomeGlassBubbleBg)
                         .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Column {
                         if (animEnabled) ThinkingDots()
-                        else Text("…", fontSize = 15.sp, fontFamily = Nunito, color = HomeGlassIconTint)
+                        else Text("…", fontSize = HomeChatType.msgText, fontFamily = Nunito, color = HomeGlassIconTint)
                         Text(
                             text       = "Still thinking, this can take a moment.",
-                            fontSize   = 12.sp,
+                            fontSize   = HomeChatType.stillThink,
                             fontFamily = Nunito,
                             color      = HomeGlassIconTint,
                             modifier   = Modifier.alpha(if (showStillThinking) 1f else 0f),
@@ -1985,18 +1993,18 @@ private fun HomeGlassBubble(
             Column(modifier = Modifier.fillMaxWidth(0.88f)) {
                 Box(
                     modifier = Modifier
-                        .shadow(3.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x0D000000), spotColor = Color(0x14000000))
+                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
                         .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
                         .background(HomeGlassBubbleBg)
                         .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
                         text       = errorText,
                         color      = HomeGlassIconTint,
-                        fontSize   = 14.sp,
+                        fontSize   = HomeChatType.errorText,
                         fontFamily = Nunito,
-                        lineHeight  = 20.sp,
+                        lineHeight  = HomeChatType.msgLine,
                     )
                 }
                 if (item.retryQuestion != null) {
