@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.dependencies import get_current_user_id
-from app.services.ask import call_followup, call_ilmu
+from app.services.ask import call_followup, call_ilmu, call_title
 
 router = APIRouter(tags=["ask"])
 
@@ -56,3 +56,18 @@ async def ask_followup(
 ):
     history = [{"role": h.role, "text": h.text} for h in body.history[-8:]]
     return await call_followup(user_id, body.question, body.context.model_dump(), history)
+
+
+# ── /ask/title ────────────────────────────────────────────────────────────────
+
+class TitleRequest(BaseModel):
+    user_message: str = Field(..., min_length=1, max_length=1000)
+    assistant_reply: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/ask/title")
+async def ask_title(
+    body: TitleRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    return await call_title(user_id, body.user_message, body.assistant_reply)

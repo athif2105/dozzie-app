@@ -183,6 +183,25 @@ def _parse_reply(raw: str, *, is_image: bool) -> dict:
     return {"reply": _FRIENDLY_FALLBACK}
 
 
+_TITLE_PER_DAY = 40
+
+
+class _TitleRateLimiter:
+    def __init__(self):
+        self._stamps: dict[str, list[float]] = defaultdict(list)
+
+    def check(self, user_id: str) -> None:
+        now = time.time()
+        stamps = self._stamps[user_id]
+        stamps[:] = [t for t in stamps if now - t < 86400]
+        if len(stamps) >= _TITLE_PER_DAY:
+            raise HTTPException(status_code=429, detail="Title limit reached")
+        stamps.append(now)
+
+
+_title_rate_limiter = _TitleRateLimiter()
+
+
 def clean_reply(text: str) -> str:
     """Remove em/en dashes from conversational reply text.
 
@@ -205,6 +224,50 @@ def clean_reply(text: str) -> str:
     s = re.sub(r"\.\s*,", ".", s)
     s = re.sub(r"  +", " ", s)
     return s.strip()
+
+
+def clean_title(text: str) -> str:
+    """Post-process a model-generated chat title.
+
+    - Strip surrounding whitespace/newlines.
+    - Strip surrounding quotes (' or ") and a leading "Title:" prefix.
+    - Remove emoji (characters in Unicode Emoji ranges).
+    - Remove em/en dashes; remove trailing punctuation (.,;:!?).
+    - Collapse multiple spaces.
+    - Truncate to 40 chars on a word boundary (never mid-word).
+    """
+    import re
+    import unicodedata
+
+    s = text.strip()
+    # Strip leading "Title:" (case-insensitive)
+    s = re.sub(r"(?i)^title\s*:\s*", "", s).strip()
+    # Strip surrounding quotes
+    s = re.sub(r'^["\']|["\']$', "", s).strip()
+    # Remove emoji: Emoticons, Misc Symbols, Symbols+Pictographs, etc.
+    s = "".join(
+        ch for ch in s
+        if not (
+            0x1F600 <= ord(ch) <= 0x1F64F
+            or 0x1F300 <= ord(ch) <= 0x1F5FF
+            or 0x1F680 <= ord(ch) <= 0x1F6FF
+            or 0x1F900 <= ord(ch) <= 0x1F9FF
+            or 0x2600 <= ord(ch) <= 0x26FF
+            or 0x2700 <= ord(ch) <= 0x27BF
+            or unicodedata.category(ch) == "So"
+        )
+    )
+    # Remove em/en dashes
+    s = s.replace("—", "").replace("–", "").replace("--", "")
+    # Strip trailing punctuation
+    s = re.sub(r'[.,;:!?]+$', "", s).strip()
+    # Collapse spaces
+    s = re.sub(r"  +", " ", s).strip()
+    # Truncate to 40 chars on a word boundary
+    if len(s) > 40:
+        truncated = s[:40].rsplit(" ", 1)[0]
+        s = truncated if truncated else s[:40]
+    return s
 
 
 def _system_prompt() -> str:
@@ -530,3 +593,106 @@ async def call_followup(
             usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
         )
         return {"reply": clean_reply(raw_text)}
+
+
+_TITLE_SYSTEM_PROMPT = (
+    "Write a short title for this chat. "
+    "2 to 5 words, at most 40 characters. "
+    "Use the same language and script as the user's message; "
+    "if the user wrote romanised Hindi, Urdu or Tamil, keep the title romanised. "
+    "No quotation marks, no trailing punctuation, no emoji, no dashes. "
+    "Describe the topic, do not answer the question. "
+    "Output only the title."
+)
+
+
+async def call_title(
+    user_id: str,
+    user_message: str,
+    assistant_reply: str | None,
+) -> dict:
+    _title_rate_limiter.check(user_id)
+
+    user_turn = user_message
+    if assistant_reply:
+        user_turn = f"User: {user_message}\nAssistant: {assistant_reply}"
+
+    messages: list[dict] = [
+        {"role": "system", "content": _TITLE_SYSTEM_PROMPT},
+        {"role": "user", "content": user_turn},
+    ]
+
+    model = settings.ILMU_CHAT_MODEL
+    url = f"{settings.ILMU_BASE_URL.rstrip('/')}/chat/completions"
+    effort = settings.ILMU_CHAT_REASONING_EFFORT
+
+    t_total = time.monotonic()
+
+    for attempt in range(1, 3):
+        t_attempt = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "max_tokens": 100,
+                        "reasoning_effort": effort,
+                    },
+                )
+                resp.raise_for_status()
+        except httpx.TimeoutException as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            logger.warning(
+                "ILMU title attempt=%d timeout model=%s exc=%s elapsed_ms=%d",
+                attempt, model, type(exc).__name__, elapsed_attempt,
+            )
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=504, detail="ILMU request timed out")
+        except httpx.HTTPStatusError as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            status = exc.response.status_code if exc.response else 0
+            body_preview = exc.response.text[:500] if exc.response else ""
+            logger.warning(
+                "ILMU title attempt=%d http_error status=%s model=%s elapsed_ms=%d body=%r",
+                attempt, status, model, elapsed_attempt, body_preview,
+            )
+            if attempt < 2 and status >= 500:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU upstream error")
+        except httpx.RequestError as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            logger.warning(
+                "ILMU title attempt=%d request_error model=%s exc=%s elapsed_ms=%d",
+                attempt, model, type(exc).__name__, elapsed_attempt,
+            )
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU connection error")
+
+        elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+        data = resp.json()
+        raw_text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        title = clean_title(raw_text)
+
+        if not title:
+            logger.warning(
+                "ILMU title attempt=%d empty_after_clean model=%s elapsed_ms=%d raw=%r",
+                attempt, model, elapsed_attempt, raw_text[:200],
+            )
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU upstream error")
+
+        usage = data.get("usage") or {}
+        total_ms = int((time.monotonic() - t_total) * 1000)
+        logger.info(
+            "ILMU title ok attempt=%d model=%s effort=%s elapsed_ms=%d total_ms=%d "
+            "prompt_tokens=%s completion_tokens=%s",
+            attempt, model, effort, elapsed_attempt, total_ms,
+            usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
+        )
+        return {"title": title}
