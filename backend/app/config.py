@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     ILMU_VISION_MODEL: str = "ilmu-glm-5.3-flash"
     ILMU_CHAT_MODEL: str = "ilmu-glm-5.3-flash"
     ILMU_REASONING_EFFORT: str = "low"
+    ILMU_CHAT_REASONING_EFFORT: str = "low"
 
     DEBUG_SAVE_IMAGES: bool = False
 

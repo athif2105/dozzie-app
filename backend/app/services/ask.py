@@ -454,49 +454,79 @@ async def call_followup(
 
     model = settings.ILMU_CHAT_MODEL
     url = f"{settings.ILMU_BASE_URL.rstrip('/')}/chat/completions"
-    effort = settings.ILMU_REASONING_EFFORT
+    effort = settings.ILMU_CHAT_REASONING_EFFORT
 
-    t0 = time.monotonic()
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
-                json={
-                    "model": model,
-                    "messages": messages,
-                    "max_tokens": 400,
-                    "reasoning_effort": effort,
-                },
+    t_total = time.monotonic()
+    last_exc_is_timeout = False
+
+    for attempt in range(1, 3):  # attempt 1, then retry attempt 2
+        t_attempt = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {settings.ILMU_API_KEY}"},
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "max_tokens": 600,
+                        "reasoning_effort": effort,
+                    },
+                )
+                resp.raise_for_status()
+        except httpx.TimeoutException as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            logger.warning(
+                "ILMU followup attempt=%d timeout model=%s exc=%s elapsed_ms=%d",
+                attempt, model, type(exc).__name__, elapsed_attempt,
             )
-            resp.raise_for_status()
-    except httpx.TimeoutException as exc:
-        logger.warning(
-            "ILMU followup timeout model=%s url=%s exc=%s elapsed_ms=%d",
-            model, url, type(exc).__name__, int((time.monotonic() - t0) * 1000),
-        )
-        raise HTTPException(status_code=502, detail="ILMU request timed out")
-    except httpx.HTTPStatusError as exc:
-        body_preview = exc.response.text[:500] if exc.response else ""
-        logger.warning(
-            "ILMU followup http error status=%s model=%s body=%r",
-            exc.response.status_code, model, body_preview,
-        )
-        raise HTTPException(status_code=502, detail="ILMU upstream error")
-    except httpx.RequestError as exc:
-        logger.warning(
-            "ILMU followup request error model=%s exc=%s", model, type(exc).__name__,
-        )
-        raise HTTPException(status_code=502, detail="ILMU connection error")
+            last_exc_is_timeout = True
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=504, detail="ILMU request timed out")
+        except httpx.HTTPStatusError as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            status = exc.response.status_code if exc.response else 0
+            body_preview = exc.response.text[:500] if exc.response else ""
+            logger.warning(
+                "ILMU followup attempt=%d http_error status=%s model=%s elapsed_ms=%d body=%r",
+                attempt, status, model, elapsed_attempt, body_preview,
+            )
+            last_exc_is_timeout = False
+            if attempt < 2 and status >= 500:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU upstream error")
+        except httpx.RequestError as exc:
+            elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+            logger.warning(
+                "ILMU followup attempt=%d request_error model=%s exc=%s elapsed_ms=%d",
+                attempt, model, type(exc).__name__, elapsed_attempt,
+            )
+            last_exc_is_timeout = False
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU connection error")
 
-    elapsed_ms = int((time.monotonic() - t0) * 1000)
-    data = resp.json()
-    usage = data.get("usage") or {}
-    logger.info(
-        "ILMU followup ok model=%s effort=%s elapsed_ms=%d prompt_tokens=%s completion_tokens=%s",
-        model, effort, elapsed_ms,
-        usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
-    )
+        elapsed_attempt = int((time.monotonic() - t_attempt) * 1000)
+        data = resp.json()
+        raw_text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
 
-    raw_text = data["choices"][0]["message"]["content"]
-    return {"reply": clean_reply(raw_text)}
+        if not raw_text.strip():
+            logger.warning(
+                "ILMU followup attempt=%d empty_reply model=%s elapsed_ms=%d",
+                attempt, model, elapsed_attempt,
+            )
+            last_exc_is_timeout = False
+            if attempt < 2:
+                continue
+            raise HTTPException(status_code=502, detail="ILMU upstream error")
+
+        usage = data.get("usage") or {}
+        total_ms = int((time.monotonic() - t_total) * 1000)
+        logger.info(
+            "ILMU followup ok attempt=%d model=%s effort=%s elapsed_ms=%d total_ms=%d "
+            "prompt_tokens=%s completion_tokens=%s",
+            attempt, model, effort, elapsed_attempt, total_ms,
+            usage.get("prompt_tokens", "?"), usage.get("completion_tokens", "?"),
+        )
+        return {"reply": clean_reply(raw_text)}

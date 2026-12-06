@@ -3,7 +3,7 @@ Tests for POST /ask/followup.
 All ILMU HTTP calls are mocked.
 """
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -256,7 +256,154 @@ def test_prompt_with_context_hi_bro_has_screen_line():
     assert "Want me to explain anything on your screen?" in prompt
 
 
-# ── 10. clean_reply ──────────────────────────────────────────────────────────
+# ── 10. Retry and timeout behaviour ─────────────────────────────────────────
+
+def _make_client_mock(side_effects: list):
+    """Return an AsyncClient mock whose .post raises/returns items from side_effects."""
+    import httpx
+
+    async def _post(url, **kwargs):
+        effect = side_effects.pop(0)
+        if isinstance(effect, BaseException):
+            raise effect
+        return effect
+
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(side_effect=_post)
+    return instance
+
+
+def test_success_on_first_attempt(client):
+    with _patch_ilmu("It means hello."):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "What does this mean?", "context": _CONTEXT},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "It means hello."
+
+
+def test_timeout_then_success_rate_limiter_called_once(client):
+    import httpx
+
+    effects = [
+        httpx.TimeoutException("timeout"),
+        _ilmu_response("Got it on retry."),
+    ]
+    mock_client = _make_client_mock(effects)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=mock_client), \
+         patch.object(ask_service._rate_limiter, "check") as mock_check:
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "Retry?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Got it on retry."
+    mock_check.assert_called_once()
+
+
+def test_5xx_then_success(client):
+    import httpx
+
+    error_resp = MagicMock()
+    error_resp.status_code = 503
+    error_resp.text = "service unavailable"
+    http_err = httpx.HTTPStatusError("503", request=MagicMock(), response=error_resp)
+
+    effects = [http_err, _ilmu_response("Back on track.")]
+    mock_client = _make_client_mock(effects)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=mock_client):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "Service?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Back on track."
+
+
+def test_two_timeouts_return_504(client):
+    import httpx
+
+    effects = [
+        httpx.TimeoutException("timeout"),
+        httpx.TimeoutException("timeout"),
+    ]
+    mock_client = _make_client_mock(effects)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=mock_client):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "Fail?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 504
+
+
+def test_two_5xx_return_502(client):
+    import httpx
+
+    def _make_5xx():
+        err_resp = MagicMock()
+        err_resp.status_code = 500
+        err_resp.text = "internal error"
+        return httpx.HTTPStatusError("500", request=MagicMock(), response=err_resp)
+
+    effects = [_make_5xx(), _make_5xx()]
+    mock_client = _make_client_mock(effects)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=mock_client):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "Fail?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 502
+
+
+def test_empty_reply_triggers_retry_then_success(client):
+    effects = [_ilmu_response(""), _ilmu_response("Second attempt works.")]
+    mock_client = _make_client_mock(effects)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=mock_client):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "Empty?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 200
+    assert "Second attempt" in resp.json()["reply"]
+
+
+def test_chat_reasoning_effort_used_in_followup(client):
+    captured: dict = {}
+
+    async def fake_post(url, **kwargs):
+        captured.update(kwargs.get("json", {}))
+        return _ilmu_response("ok")
+
+    instance = AsyncMock()
+    instance.__aenter__ = AsyncMock(return_value=instance)
+    instance.__aexit__ = AsyncMock(return_value=None)
+    instance.post = AsyncMock(side_effect=fake_post)
+
+    with patch("app.services.ask.httpx.AsyncClient", return_value=instance):
+        resp = client.post(
+            "/ask/followup",
+            json={"question": "effort?", "context": _CONTEXT},
+        )
+
+    assert resp.status_code == 200
+    assert captured.get("reasoning_effort") == ask_service.settings.ILMU_CHAT_REASONING_EFFORT
+    assert captured.get("max_tokens") == 600
+
+
+# ── 11. clean_reply ───────────────────────────────────────────────────────────
 
 def test_clean_reply_em_dash_with_spaces():
     assert ask_service.clean_reply("Hello — world") == "Hello, world"
