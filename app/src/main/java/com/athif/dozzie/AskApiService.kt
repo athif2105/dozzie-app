@@ -37,7 +37,7 @@ interface AskApiService {
 
 data class FollowUpRequest(
     @SerializedName("question") val question: String,
-    @SerializedName("context")  val context:  FollowUpContext,
+    @SerializedName("context")  val context:  FollowUpContext?,   // null = plain-chat mode (omitted in JSON)
     @SerializedName("history")  val history:  List<FollowUpHistoryItem>,
 )
 

@@ -1334,7 +1334,7 @@ private fun SmallPetAvatar(petId: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ThinkingDots() {
+internal fun ThinkingDots() {
     val transition = rememberInfiniteTransition(label = "thinking")
     Row(
         verticalAlignment     = Alignment.CenterVertically,
@@ -1362,7 +1362,7 @@ private fun ThinkingDots() {
 }
 
 @Composable
-private fun ChatBubble(
+internal fun ChatBubble(
     item:              ChatItem,
     petId:             String,
     chatSpeakingTtsId: Int?,

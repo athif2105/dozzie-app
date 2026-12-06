@@ -172,7 +172,13 @@ class FloatingKoalaService : Service() {
     private val followUpRepository: FollowUpRepository by lazy { FollowUpRepository.create(this) }
     private var followUpJob: kotlinx.coroutines.Job? = null
     private var followUpGen = 0
-    private var nextTtsId = 1  // unique gen for each AssistantMsg TTS
+    private var nextTtsId = 1  // unique gen for each AssistantMsg TTS (shared across both chat flows)
+
+    // ── Home chat state ───────────────────────────────────────────────────────
+    var homeChat by mutableStateOf(ChatState())
+        private set
+    private var homeChatJob: kotlinx.coroutines.Job? = null
+    private var homeChatGen = 0
 
     // ── Pill window (shows next to bubble when session is minimized) ──────────
     private var pillView: ComposeView? = null
@@ -943,7 +949,7 @@ class FloatingKoalaService : Service() {
     // ── Follow-up: send new question ──────────────────────────────────────────
 
     internal fun startFollowUp(question: String) {
-        if (question.isBlank() || question.length > 1000) return
+        if (!canSendFollowUp(question, false, false)) return
         val cs = circleState as? CircleState.Result ?: return
         if (cs.chat.inFlight || cs.chat.cooldownActive) return
         circleState = cs.copy(chat = cs.chat.copy(
@@ -958,7 +964,6 @@ class FloatingKoalaService : Service() {
     internal fun retryFollowUp(question: String) {
         val cs = circleState as? CircleState.Result ?: return
         if (cs.chat.inFlight || cs.chat.cooldownActive) return
-        // Replace ErrorMsg (last item) with Thinking; user message stays
         circleState = cs.copy(chat = cs.chat.copy(
             thread   = cs.chat.thread.dropLast(1) + ChatItem.Thinking,
             inFlight = true,
@@ -977,68 +982,120 @@ class FloatingKoalaService : Service() {
         )
         followUpJob?.cancel()
         followUpJob = serviceScope.launch {
-            // Build history from completed exchanges BEFORE the current question.
-            // chatThread currently ends with [UserMsg(question), Thinking], so drop 2.
-            val cs1 = circleState as? CircleState.Result
-            val history = cs1?.chat?.thread?.dropLast(2)
-                ?.mapNotNull { item -> when (item) {
-                    is ChatItem.UserMsg      -> FollowUpHistoryItem("user",      item.text)
-                    is ChatItem.AssistantMsg -> FollowUpHistoryItem("assistant", item.text)
-                    else -> null
-                } }
-                ?.takeLast(8)
-                ?: emptyList()
-
-            val outcome = try {
-                followUpRepository.followUp(question, ctx, history)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                val cs = circleState as? CircleState.Result
-                if (cs != null && gen == followUpGen) {
-                    circleState = cs.copy(chat = cs.chat.copy(
-                        thread   = cs.chat.thread.dropLast(1),
-                        inFlight = false,
-                    ))
-                }
-                throw e  // rethrow — never swallow CancellationException
-            }
-
-            if (gen != followUpGen) return@launch
-            val cs = circleState as? CircleState.Result ?: return@launch
-            val withoutThinking = cs.chat.thread.dropLast(1)
-
-            val newChat = when (outcome) {
-                is FollowUpOutcome.Success -> cs.chat.copy(
-                    thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, nextTtsId++),
-                    inFlight = false,
-                )
-                is FollowUpOutcome.Failure.Cooldown -> {
+            val history = buildFollowUpHistory(
+                (circleState as? CircleState.Result)?.chat?.thread ?: emptyList()
+            )
+            launchChatJob(
+                question          = question,
+                context           = ctx,
+                history           = history,
+                getChat           = { (circleState as? CircleState.Result)?.chat },
+                isGenCurrent      = { gen == followUpGen },
+                onCancelCleanup   = { cs ->
+                    val r = circleState as? CircleState.Result
+                    if (r != null && gen == followUpGen)
+                        circleState = r.copy(chat = cs.copy(thread = cs.thread.dropLast(1), inFlight = false))
+                },
+                onCooldownExpired = {
                     serviceScope.launch {
                         kotlinx.coroutines.delay(3000L)
                         val cs2 = circleState as? CircleState.Result ?: return@launch
                         if (gen == followUpGen)
                             circleState = cs2.copy(chat = cs2.chat.copy(cooldownActive = false))
                     }
-                    cs.chat.copy(
-                        thread         = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.Cooldown, question),
-                        inFlight       = false,
-                        cooldownActive = true,
-                    )
-                }
-                is FollowUpOutcome.Failure.DailyLimit -> cs.chat.copy(
-                    thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.DailyLimit, null),
-                    inFlight = false,
-                )
-                is FollowUpOutcome.Failure.SessionExpired -> {
-                    onCircleClose()
-                    SessionManager.notifySessionExpired()
-                    return@launch
-                }
-                else -> cs.chat.copy(
-                    thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, question),
-                    inFlight = false,
-                )
-            }
-            circleState = cs.copy(chat = newChat)
+                },
+                applyResult       = { newChat ->
+                    val cs = circleState as? CircleState.Result ?: return@launchChatJob
+                    circleState = cs.copy(chat = newChat)
+                },
+                onSessionExpired  = { onCircleClose(); SessionManager.notifySessionExpired() },
+            )
+        }
+    }
+
+    // ── Home chat: send ───────────────────────────────────────────────────────
+
+    internal fun startHomeChat(question: String) {
+        if (!canSendFollowUp(question, homeChat.inFlight, homeChat.cooldownActive)) return
+        homeChat = homeChat.copy(
+            thread   = homeChat.thread + ChatItem.UserMsg(question) + ChatItem.Thinking,
+            inFlight = true,
+        )
+        launchHomeChatJob(question)
+    }
+
+    internal fun retryHomeChat(question: String) {
+        if (homeChat.inFlight || homeChat.cooldownActive) return
+        homeChat = homeChat.copy(
+            thread   = homeChat.thread.dropLast(1) + ChatItem.Thinking,
+            inFlight = true,
+        )
+        launchHomeChatJob(question)
+    }
+
+    private fun launchHomeChatJob(question: String) {
+        val gen = ++homeChatGen
+        homeChatJob?.cancel()
+        homeChatJob = serviceScope.launch {
+            val history = buildFollowUpHistory(homeChat.thread)
+            launchChatJob(
+                question          = question,
+                context           = null,   // plain-chat mode — no context field sent
+                history           = history,
+                getChat           = { homeChat },
+                isGenCurrent      = { gen == homeChatGen },
+                onCancelCleanup   = { cs ->
+                    if (gen == homeChatGen)
+                        homeChat = cs.copy(thread = cs.thread.dropLast(1), inFlight = false)
+                },
+                onCooldownExpired = {
+                    serviceScope.launch {
+                        kotlinx.coroutines.delay(3000L)
+                        if (gen == homeChatGen)
+                            homeChat = homeChat.copy(cooldownActive = false)
+                    }
+                },
+                applyResult       = { newChat -> homeChat = newChat },
+                onSessionExpired  = { closeChat(); SessionManager.notifySessionExpired() },
+            )
+        }
+    }
+
+    // ── Shared chat job runner (result-sheet and home chat) ───────────────────
+
+    private suspend fun launchChatJob(
+        question:          String,
+        context:           FollowUpContext?,
+        history:           List<FollowUpHistoryItem>,
+        getChat:           () -> ChatState?,
+        isGenCurrent:      () -> Boolean,
+        onCancelCleanup:   (ChatState) -> Unit,
+        onCooldownExpired: () -> Unit,
+        applyResult:       (ChatState) -> Unit,
+        onSessionExpired:  () -> Unit,
+    ) {
+        val outcome = try {
+            followUpRepository.followUp(question, context, history)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            val cs = getChat()
+            if (cs != null && isGenCurrent()) onCancelCleanup(cs)
+            throw e
+        }
+
+        if (!isGenCurrent()) return
+        val cs = getChat() ?: return
+
+        val newChat = applyFollowUpOutcome(
+            chat              = cs,
+            outcome           = outcome,
+            question          = question,
+            ttsIdSupplier     = { nextTtsId++ },
+            onCooldownExpired = onCooldownExpired,
+        )
+        if (newChat == null) {
+            onSessionExpired()
+        } else {
+            applyResult(newChat)
         }
     }
 
@@ -1194,23 +1251,28 @@ class FloatingKoalaService : Service() {
                     // Starts hidden so the entrance animations actually play
                     // after the window is attached, then the service flips it.
                     DozzieChatOverlay(
-                        petId            = petId,
-                        visible          = chatVisible,
-                        onClose          = { closeChat() },
-                        onMicGranted     = { upgradeForegroundForMic() },
-                        onCircle         = { serviceScope.launch { captureScreen() } },
-                        circleState      = circleState,
-                        onCircleDone     = { rect -> onCircleDone(rect) },
-                        onCircleRedraw   = { onCircleRedraw() },
-                        onCircleClose    = { onCircleClose() },
-                        onAskConfirm     = { onAskConfirm() },
-                        onAskCancel      = { onAskCancel() },
-                        onMinimize       = { onMinimize() },
-                        onRetry          = { onRetry() },
-                        captureNotice    = captureNotice,
-                        speaker          = speaker,
-                        onSendFollowUp   = { q -> startFollowUp(q) },
-                        onRetryFollowUp  = { q -> retryFollowUp(q) },
+                        petId              = petId,
+                        visible            = chatVisible,
+                        onClose            = { closeChat() },
+                        onMicGranted       = { upgradeForegroundForMic() },
+                        onCircle           = { serviceScope.launch { captureScreen() } },
+                        circleState        = circleState,
+                        onCircleDone       = { rect -> onCircleDone(rect) },
+                        onCircleRedraw     = { onCircleRedraw() },
+                        onCircleClose      = { onCircleClose() },
+                        onAskConfirm       = { onAskConfirm() },
+                        onAskCancel        = { onAskCancel() },
+                        onMinimize         = { onMinimize() },
+                        onRetry            = { onRetry() },
+                        captureNotice      = captureNotice,
+                        speaker            = speaker,
+                        onSendFollowUp     = { q -> startFollowUp(q) },
+                        onRetryFollowUp    = { q -> retryFollowUp(q) },
+                        homeChatThread     = homeChat.thread,
+                        homeChatInFlight   = homeChat.inFlight,
+                        homeChatCooldown   = homeChat.cooldownActive,
+                        onSendHomeChat     = { q -> startHomeChat(q) },
+                        onRetryHomeChat    = { q -> retryHomeChat(q) },
                     )
                 }
             }
@@ -1266,13 +1328,17 @@ class FloatingKoalaService : Service() {
 
     private fun closeChat() {
         if (chatView == null || !chatVisible) return
-        // Cancel a pending half-finished open so its delayed hideBubble() can't
-        // land after our showBubble() and leave the bubble stale/hidden
         chatOpenJob?.cancel()
         chatOpenJob = null
         chatVisible = false
+        // Cancel home chat immediately so the job can't deliver a late result
+        homeChatJob?.cancel()
+        homeChatJob = null
+        ++homeChatGen  // invalidate any in-flight cooldown timers
+        speaker.stop()
         serviceScope.launch {
             delay(260)          // let the exit animations play
+            homeChat = ChatState()   // clear after fade so greeting doesn't flash back in
             removeChatView()
             showBubble()
             bubbleHidden = false

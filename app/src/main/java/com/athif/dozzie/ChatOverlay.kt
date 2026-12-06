@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -98,6 +100,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -179,10 +182,32 @@ internal fun DozzieChatOverlay(
     speaker: DozzieSpeaker? = null,
     onSendFollowUp: (String) -> Unit = {},
     onRetryFollowUp: (String) -> Unit = {},
+    homeChatThread: List<ChatItem> = emptyList(),
+    homeChatInFlight: Boolean = false,
+    homeChatCooldown: Boolean = false,
+    onSendHomeChat: (String) -> Unit = {},
+    onRetryHomeChat: (String) -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Chats-drawer state
         var showHistory by remember { mutableStateOf(false) }
+
+        // Home-chat speaker state (which bubble is reading aloud, and word highlight)
+        var homeChatSpeakingTtsId by remember { mutableStateOf<Int?>(null) }
+        var homeChatSpeakerHs     by remember { mutableStateOf<HighlightState?>(null) }
+        DisposableEffect(speaker) {
+            speaker?.callback = object : DozzieSpeakerCallback {
+                override fun onPreparing() {}
+                override fun onStart() {}
+                override fun onRange(segIndex: Int, wordStart: Int, wordEnd: Int) {
+                    if (homeChatSpeakingTtsId != null)
+                        homeChatSpeakerHs = HighlightState(segIndex, wordStart, wordEnd)
+                }
+                override fun onDone()  { homeChatSpeakingTtsId = null; homeChatSpeakerHs = null }
+                override fun onError(msg: String) { homeChatSpeakingTtsId = null; homeChatSpeakerHs = null }
+            }
+            onDispose { speaker?.callback = null }
+        }
 
         // Plus-panel + attachments state
         val context            = LocalContext.current
@@ -214,11 +239,10 @@ internal fun DozzieChatOverlay(
             ChatBackdrop(ChatBackdropMode.FakeFrost)
         }
 
-        // Greeting — fades in just after the frost lands; rides up above the
-        // keyboard (re-centring in the space that's left, so the head rises but
-        // stays well clear of the wordmark)
+        // Greeting — fades in just after the frost lands; crossfades out when
+        // the first message is sent (thread becomes non-empty)
         AnimatedVisibility(
-            visible = visible,
+            visible = visible && homeChatThread.isEmpty(),
             enter   = fadeIn(tween(450, delayMillis = 150, easing = FastOutSlowInEasing)),
             exit    = fadeOut(tween(180, easing = FastOutSlowInEasing)),
         ) {
@@ -366,18 +390,83 @@ internal fun DozzieChatOverlay(
             visible  = visible,
             enter    = fadeIn(tween(400, delayMillis = 280, easing = FastOutSlowInEasing)),
             exit     = fadeOut(tween(160, easing = FastOutSlowInEasing)),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .fillMaxSize()
+                // Top padding clears the wordmark (36dp top + ~48dp height) and history button
+                .statusBarsPadding()
+                .padding(top = 92.dp),
         ) {
+            // The column fills the remaining space, pushing chips+bar to the bottom
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier          = Modifier
+                    .fillMaxSize()
                     .padding(horizontal = 16.dp)
-                    // Lifts above the keyboard when it's open; falls back to the
-                    // nav-bar inset when it's closed (union = max of the two)
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                     .padding(bottom = 28.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom,
             ) {
-                // Attached image chip (from the Gallery option)
+                // ── Home chat thread — appears above the input controls ────────
+                val lazyState = androidx.compose.foundation.lazy.rememberLazyListState()
+                // Auto-scroll to the newest item whenever the thread grows
+                LaunchedEffect(homeChatThread.size) {
+                    if (homeChatThread.isNotEmpty()) lazyState.animateScrollToItem(0)
+                }
+                AnimatedVisibility(
+                    visible = homeChatThread.isNotEmpty(),
+                    enter   = fadeIn(tween(220)),
+                    exit    = fadeOut(tween(180)),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth(),
+                ) {
+                    val animScale = remember {
+                        android.provider.Settings.Global.getFloat(
+                            context.contentResolver,
+                            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+                        )
+                    }
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        state          = lazyState,
+                        reverseLayout  = true,
+                        modifier       = Modifier.fillMaxWidth(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(
+                            count = homeChatThread.size,
+                            key   = { i -> i },
+                        ) { reverseIdx ->
+                            val item = homeChatThread[homeChatThread.size - 1 - reverseIdx]
+                            ChatBubble(
+                                item              = item,
+                                petId             = petId,
+                                chatSpeakingTtsId = homeChatSpeakingTtsId,
+                                chatSpeakerHs     = homeChatSpeakerHs,
+                                animEnabled       = animScale > 0f,
+                                speaker           = speaker,
+                                onRetryFollowUp   = onRetryHomeChat,
+                                onSpeakBubble     = { ttsId, text ->
+                                    if (homeChatSpeakingTtsId == ttsId) {
+                                        speaker?.stop()
+                                        homeChatSpeakingTtsId = null
+                                    } else {
+                                        homeChatSpeakingTtsId = ttsId
+                                        homeChatSpeakerHs     = null
+                                        speaker?.speak(
+                                            gen      = ttsId,
+                                            segments = listOf(TtsSegment(text)),
+                                            locale   = java.util.Locale.getDefault(),
+                                            tapMs    = android.os.SystemClock.elapsedRealtime(),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                // ── Attached image chip ────────────────────────────────────────
                 val imageBitmap = remember(attachedImage) {
                     attachedImage?.let { uri ->
                         runCatching {
@@ -435,8 +524,6 @@ internal fun DozzieChatOverlay(
                 PlusPanel(
                     plusOpen  = plusOpen,
                     onGallery = {
-                        // Launch the invisible picker shell — a service-hosted
-                        // overlay can't receive activity results by itself
                         GalleryPickerActivity.pickImage { uri -> attachedImage = uri }
                         context.startActivity(
                             Intent(context, GalleryPickerActivity::class.java)
@@ -461,8 +548,11 @@ internal fun DozzieChatOverlay(
                 Spacer(Modifier.height(8.dp))
 
                 ChatInputBar(
-                    plusOpen  = plusOpen,
-                    onPlusTap = { plusOpen = !plusOpen },
+                    plusOpen      = plusOpen,
+                    onPlusTap     = { plusOpen = !plusOpen },
+                    inFlight      = homeChatInFlight,
+                    cooldownActive = homeChatCooldown,
+                    onSend        = { q -> onSendHomeChat(q) },
                 )
             }
         }
@@ -935,12 +1025,22 @@ private fun TypewriterGreeting(petId: String) {
 
 @Composable
 private fun ChatInputBar(
-    plusOpen: Boolean = false,
-    onPlusTap: () -> Unit = {},
-    modifier: Modifier = Modifier,
+    plusOpen:      Boolean = false,
+    onPlusTap:     () -> Unit = {},
+    inFlight:      Boolean = false,
+    cooldownActive: Boolean = false,
+    onSend:        (String) -> Unit = {},
+    modifier:      Modifier = Modifier,
 ) {
     var text    by remember { mutableStateOf("") }
-    val hasText = text.isNotBlank()
+    val canSend = canSendFollowUp(text.trim(), inFlight, cooldownActive)
+
+    fun trySend() {
+        val q = text.trim()
+        if (!canSendFollowUp(q, inFlight, cooldownActive)) return
+        onSend(q)
+        text = ""
+    }
 
     Box(
         modifier = modifier
@@ -981,13 +1081,15 @@ private fun ChatInputBar(
 
             // Text field
             BasicTextField(
-                value         = text,
-                onValueChange = { text = it },
-                maxLines      = 5,
-                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
-                cursorBrush   = SolidColor(WordOrange),
-                modifier      = Modifier.weight(1f).padding(vertical = 18.dp),
-                decorationBox = { inner ->
+                value           = text,
+                onValueChange   = { text = it },
+                maxLines        = 5,
+                textStyle       = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                cursorBrush     = SolidColor(WordOrange),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { trySend() }),
+                modifier        = Modifier.weight(1f).padding(vertical = 18.dp),
+                decorationBox   = { inner ->
                     Box {
                         if (text.isEmpty()) {
                             Text(
@@ -1019,11 +1121,11 @@ private fun ChatInputBar(
                     .padding(bottom = 8.dp)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (hasText) WordOrange else Color(0xFF9FABB9))
+                    .background(if (canSend) WordOrange else Color(0xFF9FABB9))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication        = null,
-                    ) { /* TODO: send */ },
+                    ) { trySend() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

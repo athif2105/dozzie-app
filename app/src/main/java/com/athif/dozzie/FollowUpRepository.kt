@@ -58,6 +58,61 @@ internal fun mapFollowUpHttpError(code: Int, body: String): FollowUpOutcome.Fail
     else -> FollowUpOutcome.Failure.UpstreamError
 }
 
+// ── Pure helpers (shared by result-sheet and home chat, testable in isolation) ─
+
+/** True when the user may send: not blank, ≤1000 chars, not in-flight, no cooldown. */
+internal fun canSendFollowUp(text: String, inFlight: Boolean, cooldownActive: Boolean): Boolean =
+    text.isNotBlank() && !inFlight && !cooldownActive && text.length <= 1000
+
+/** Build history from a completed thread (drop the latest [UserMsg, Thinking/Error] pair). */
+internal fun buildFollowUpHistory(thread: List<ChatItem>): List<FollowUpHistoryItem> =
+    thread.dropLast(2)
+        .mapNotNull { item -> when (item) {
+            is ChatItem.UserMsg      -> FollowUpHistoryItem("user",      item.text)
+            is ChatItem.AssistantMsg -> FollowUpHistoryItem("assistant", item.text)
+            else -> null
+        } }
+        .takeLast(8)
+
+/**
+ * Apply a completed outcome to the current [ChatState].
+ * Returns null for SessionExpired (caller must handle close + notify).
+ * [ttsIdSupplier] is called only on Success to get the next unique TTS id.
+ * [onCooldownExpired] is called on the service scope after 3 s to clear the cooldown.
+ */
+internal fun applyFollowUpOutcome(
+    chat: ChatState,
+    outcome: FollowUpOutcome,
+    question: String,
+    ttsIdSupplier: () -> Int,
+    onCooldownExpired: () -> Unit,
+): ChatState? {
+    val withoutThinking = chat.thread.dropLast(1)
+    return when (outcome) {
+        is FollowUpOutcome.Success -> chat.copy(
+            thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, ttsIdSupplier()),
+            inFlight = false,
+        )
+        is FollowUpOutcome.Failure.Cooldown -> {
+            onCooldownExpired()
+            chat.copy(
+                thread         = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.Cooldown, question),
+                inFlight       = false,
+                cooldownActive = true,
+            )
+        }
+        is FollowUpOutcome.Failure.DailyLimit -> chat.copy(
+            thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.DailyLimit, null),
+            inFlight = false,
+        )
+        is FollowUpOutcome.Failure.SessionExpired -> null
+        else -> chat.copy(
+            thread   = withoutThinking + ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, question),
+            inFlight = false,
+        )
+    }
+}
+
 // ── Repository ────────────────────────────────────────────────────────────────
 
 class FollowUpRepository(
@@ -70,7 +125,7 @@ class FollowUpRepository(
 
     suspend fun followUp(
         question: String,
-        context: FollowUpContext,
+        context: FollowUpContext?,
         history: List<FollowUpHistoryItem>,
     ): FollowUpOutcome = try {
         val response = service.followUp(FollowUpRequest(question, context, history))

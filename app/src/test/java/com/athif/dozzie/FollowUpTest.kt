@@ -294,3 +294,156 @@ private fun errorTextFor(kind: FollowUpErrorKind): String = when (kind) {
     is FollowUpErrorKind.DailyLimit -> "You've used today's questions. Come back tomorrow."
     is FollowUpErrorKind.NoNetwork  -> "I couldn't reach my brain. Try again?"
 }
+
+// ── New tests: nullable context JSON, canSendFollowUp, buildFollowUpHistory, applyFollowUpOutcome ──
+
+class HomeChatTest {
+
+    // ── JSON serialisation of nullable context ────────────────────────────────
+
+    private val gson = com.google.gson.GsonBuilder().create()
+
+    @Test fun `FollowUpRequest with null context omits context field`() {
+        val req = FollowUpRequest("hi", null, emptyList())
+        val json = gson.toJson(req)
+        assertFalse("context key must be absent", json.contains("\"context\""))
+        assertTrue("question must be present", json.contains("\"question\""))
+    }
+
+    @Test fun `FollowUpRequest with non-null context includes context field`() {
+        val ctx = FollowUpContext("orig", "eng", "means X", "Tamil")
+        val req = FollowUpRequest("hi", ctx, emptyList())
+        val json = gson.toJson(req)
+        assertTrue("context key must be present", json.contains("\"context\""))
+        assertTrue("original field present", json.contains("\"original\""))
+    }
+
+    // ── canSendFollowUp ───────────────────────────────────────────────────────
+
+    @Test fun `canSendFollowUp blank returns false`() {
+        assertFalse(canSendFollowUp("", false, false))
+        assertFalse(canSendFollowUp("   ", false, false))
+    }
+
+    @Test fun `canSendFollowUp over 1000 chars returns false`() {
+        assertFalse(canSendFollowUp("a".repeat(1001), false, false))
+    }
+
+    @Test fun `canSendFollowUp while inFlight returns false`() {
+        assertFalse(canSendFollowUp("hello", true, false))
+    }
+
+    @Test fun `canSendFollowUp while cooldown returns false`() {
+        assertFalse(canSendFollowUp("hello", false, true))
+    }
+
+    @Test fun `canSendFollowUp valid idle returns true`() {
+        assertTrue(canSendFollowUp("hello", false, false))
+        assertTrue(canSendFollowUp("a".repeat(1000), false, false))
+    }
+
+    // ── buildFollowUpHistory ──────────────────────────────────────────────────
+
+    @Test fun `buildFollowUpHistory excludes last 2 items`() {
+        val thread = listOf(
+            ChatItem.UserMsg("q1"),
+            ChatItem.AssistantMsg("a1", 1),
+            ChatItem.UserMsg("q2"),
+            ChatItem.Thinking,
+        )
+        val history = buildFollowUpHistory(thread)
+        assertEquals(2, history.size)
+        assertEquals("q1", history[0].text)
+        assertEquals("a1", history[1].text)
+    }
+
+    @Test fun `buildFollowUpHistory skips error items`() {
+        val thread = listOf(
+            ChatItem.UserMsg("q1"),
+            ChatItem.ErrorMsg(FollowUpErrorKind.NoNetwork, "q1"),
+            ChatItem.UserMsg("q2"),
+            ChatItem.Thinking,
+        )
+        val history = buildFollowUpHistory(thread)
+        // ErrorMsg is skipped by mapNotNull
+        assertEquals(1, history.size)
+        assertEquals("user", history[0].role)
+    }
+
+    @Test fun `buildFollowUpHistory caps at 8 items`() {
+        // 10 completed exchanges + current [UserMsg, Thinking]
+        val thread = (1..10).flatMap { i ->
+            listOf(ChatItem.UserMsg("q$i"), ChatItem.AssistantMsg("a$i", i))
+        } + listOf(ChatItem.UserMsg("q11"), ChatItem.Thinking)
+        val history = buildFollowUpHistory(thread)
+        assertEquals(8, history.size)
+    }
+
+    // ── applyFollowUpOutcome ──────────────────────────────────────────────────
+
+    @Test fun `applyFollowUpOutcome Success replaces Thinking with AssistantMsg`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking),
+            inFlight = true,
+        )
+        val result = applyFollowUpOutcome(
+            chat              = chat,
+            outcome           = FollowUpOutcome.Success("hello"),
+            question          = "q",
+            ttsIdSupplier     = { 42 },
+            onCooldownExpired = {},
+        )!!
+        assertFalse(result.inFlight)
+        assertTrue(result.thread.last() is ChatItem.AssistantMsg)
+        assertEquals("hello", (result.thread.last() as ChatItem.AssistantMsg).text)
+        assertEquals(42, (result.thread.last() as ChatItem.AssistantMsg).ttsId)
+    }
+
+    @Test fun `applyFollowUpOutcome DailyLimit adds error with no retry`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking),
+            inFlight = true,
+        )
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.DailyLimit, "q", { 1 }, {})!!
+        val err = result.thread.last() as ChatItem.ErrorMsg
+        assertNull(err.retryQuestion)
+        assertFalse(result.inFlight)
+    }
+
+    @Test fun `applyFollowUpOutcome NoNetwork adds error with retry question`() {
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking),
+            inFlight = true,
+        )
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.NoNetwork, "q", { 1 }, {})!!
+        val err = result.thread.last() as ChatItem.ErrorMsg
+        assertEquals("q", err.retryQuestion)
+    }
+
+    @Test fun `applyFollowUpOutcome Cooldown sets cooldownActive and calls callback`() {
+        var called = false
+        val chat = ChatState(
+            thread   = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking),
+            inFlight = true,
+        )
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.Cooldown, "q", { 1 },
+            onCooldownExpired = { called = true })!!
+        assertTrue(result.cooldownActive)
+        assertFalse(result.inFlight)
+        assertTrue(called)
+    }
+
+    @Test fun `applyFollowUpOutcome SessionExpired returns null`() {
+        val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking), inFlight = true)
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.SessionExpired, "q", { 1 }, {})
+        assertNull(result)
+    }
+
+    @Test fun `applyFollowUpOutcome UpstreamError treated as NoNetwork`() {
+        val chat = ChatState(thread = listOf(ChatItem.UserMsg("q"), ChatItem.Thinking), inFlight = true)
+        val result = applyFollowUpOutcome(chat, FollowUpOutcome.Failure.UpstreamError, "q", { 1 }, {})!!
+        val err = result.thread.last() as ChatItem.ErrorMsg
+        assertTrue(err is ChatItem.ErrorMsg)
+        assertEquals("q", err.retryQuestion)
+    }
+}
