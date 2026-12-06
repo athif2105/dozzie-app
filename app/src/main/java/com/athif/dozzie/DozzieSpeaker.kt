@@ -54,15 +54,18 @@ class DozzieSpeaker(context: Context) {
     var callback: DozzieSpeakerCallback? = null
 
     init {
-        tts = TextToSpeech(appCtx) { status ->
+        // Prefer Google TTS engine for higher-quality voices; falls back to system default if absent.
+        tts = TextToSpeech(appCtx, { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
                 tts?.setOnUtteranceProgressListener(createListener())
+                tts?.setSpeechRate(0.95f)
+                tts?.setPitch(1.0f)
                 Log.d("DozzieTTS", "engine ready: ${tts?.defaultEngine}")
             } else {
                 Log.w("DozzieTTS", "TextToSpeech init failed: status=$status")
             }
-        }
+        }, "com.google.android.tts")
     }
 
     /** Call when the result locale is known, so setLanguage runs before the user taps. */
@@ -94,6 +97,16 @@ class DozzieSpeaker(context: Context) {
                 withContext(Dispatchers.Main) { callback?.onError("$name voice not installed") }
                 return@launch
             }
+
+            // Pick the best available voice for this locale.
+            val candidates = t.voices?.map { v ->
+                VoiceCandidate(v.name, v.locale.language, v.locale.country, v.quality, v.isNetworkConnectionRequired)
+            } ?: emptyList()
+            rankVoiceCandidate(candidates, locale)?.let { best ->
+                t.voices?.find { it.name == best.name }?.let { t.voice = it }
+                Log.d("DozzieTTS", "voice: ${best.name} quality=${best.quality} net=${best.requiresNetwork}")
+            }
+
             currentGen = gen
             currentSegments = segments
             rangeArrived = false
@@ -101,7 +114,7 @@ class DozzieSpeaker(context: Context) {
 
             val allChunks = mutableListOf<Pair<TtsChunk, Int>>()
             for ((si, seg) in segments.withIndex()) {
-                for (chunk in chunkSegment(seg.text)) {
+                for (chunk in chunkSegment(stripTtsMarkup(seg.text))) {
                     allChunks.add(Pair(chunk, si))
                 }
             }

@@ -2,6 +2,67 @@ package com.athif.dozzie
 
 import java.util.Locale
 
+// ── Voice ranking ─────────────────────────────────────────────────────────────
+
+/**
+ * Engine-agnostic voice descriptor used for ranking.
+ * Maps 1-to-1 to android.speech.tts.Voice but is pure Kotlin so it is JVM-testable.
+ */
+data class VoiceCandidate(
+    val name:            String,
+    val language:        String,  // Locale.language (e.g. "en")
+    val country:         String,  // Locale.country  (e.g. "US")
+    val quality:         Int,     // TextToSpeech.Voice.QUALITY_* (higher = better)
+    val requiresNetwork: Boolean,
+)
+
+/**
+ * Pick the best voice for [locale] from [candidates].
+ * Exact locale match (language + country) beats language-only match.
+ * Within a tier: highest quality wins; tie-break prefers offline (requiresNetwork == false).
+ */
+internal fun rankVoiceCandidate(candidates: List<VoiceCandidate>, locale: Locale): VoiceCandidate? {
+    val exact    = candidates.filter { it.language == locale.language && it.country == locale.country }
+    val pool     = exact.ifEmpty { candidates.filter { it.language == locale.language } }
+    return pool.maxWithOrNull(
+        compareBy<VoiceCandidate> { it.quality }
+            .thenBy { if (it.requiresNetwork) 0 else 1 }
+    )
+}
+
+// ── Text prep ─────────────────────────────────────────────────────────────────
+
+/**
+ * Replace markdown punctuation and emoji code points with spaces, preserving
+ * the original string length so that onRangeStart byte offsets still map
+ * correctly to the original text for word highlighting.
+ *
+ * Stripped: * _ ` # (markdown markers) and common emoji ranges.
+ */
+internal fun stripTtsMarkup(text: String): String {
+    val sb = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        val cp       = text.codePointAt(i)
+        val charCount = Character.charCount(cp)
+        val c        = text[i]
+        when {
+            c == '*' || c == '_' || c == '`' || c == '#' -> sb.append(' ')
+            isEmojiCodePoint(cp) -> repeat(charCount) { sb.append(' ') }
+            else                  -> sb.append(text, i, i + charCount)
+        }
+        i += charCount
+    }
+    return sb.toString()
+}
+
+private fun isEmojiCodePoint(cp: Int): Boolean =
+    cp in 0x1F300..0x1FAFF ||  // Emoticons, transport, misc symbols
+    cp in 0x2600..0x27BF   ||  // Misc symbols (☀ ☂ ♠ …)
+    cp in 0xFE00..0xFE0F   ||  // Variation selectors
+    cp == 0x200D            ||  // Zero-width joiner
+    cp in 0x1F3FB..0x1F3FF     // Skin tone modifiers
+
 // ── Locale detection ──────────────────────────────────────────────────────────
 
 /** Detect the dominant non-Latin script in [text]. Returns null if Latin dominates. */

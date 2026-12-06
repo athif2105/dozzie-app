@@ -213,4 +213,96 @@ class TtsLogicTest {
         assertEquals(WordPos.Current, wordPosAt(3, 0, hs))
         assertEquals(WordPos.Current, wordPosAt(4, 0, hs))
     }
+
+    // ── rankVoiceCandidate ────────────────────────────────────────────────────
+
+    private fun voice(name: String, lang: String, country: String, quality: Int, net: Boolean) =
+        VoiceCandidate(name, lang, country, quality, net)
+
+    @Test fun `rankVoiceCandidate picks highest quality`() {
+        val candidates = listOf(
+            voice("low",  "en", "US", 100, false),
+            voice("high", "en", "US", 400, false),
+            voice("mid",  "en", "US", 200, false),
+        )
+        assertEquals("high", rankVoiceCandidate(candidates, Locale("en", "US"))?.name)
+    }
+
+    @Test fun `rankVoiceCandidate tie-breaks in favour of offline`() {
+        val candidates = listOf(
+            voice("online",  "en", "US", 400, true),
+            voice("offline", "en", "US", 400, false),
+        )
+        assertEquals("offline", rankVoiceCandidate(candidates, Locale("en", "US"))?.name)
+    }
+
+    @Test fun `rankVoiceCandidate exact locale beats language-only match`() {
+        val candidates = listOf(
+            voice("gb", "en", "GB", 400, false),
+            voice("us", "en", "US", 300, false),
+        )
+        assertEquals("us", rankVoiceCandidate(candidates, Locale("en", "US"))?.name)
+    }
+
+    @Test fun `rankVoiceCandidate falls back to language-only when no exact match`() {
+        val candidates = listOf(
+            voice("gb", "en", "GB", 400, false),
+        )
+        assertEquals("gb", rankVoiceCandidate(candidates, Locale("en", "US"))?.name)
+    }
+
+    @Test fun `rankVoiceCandidate returns null when no language match`() {
+        val candidates = listOf(voice("fr", "fr", "FR", 400, false))
+        assertNull(rankVoiceCandidate(candidates, Locale("en", "US")))
+    }
+
+    @Test fun `rankVoiceCandidate returns null for empty list`() {
+        assertNull(rankVoiceCandidate(emptyList(), Locale.ENGLISH))
+    }
+
+    // ── stripTtsMarkup ────────────────────────────────────────────────────────
+
+    @Test fun `stripTtsMarkup preserves plain text unchanged`() {
+        assertEquals("Hello world", stripTtsMarkup("Hello world"))
+    }
+
+    @Test fun `stripTtsMarkup replaces asterisks with spaces`() {
+        val result = stripTtsMarkup("**bold** text")
+        assertEquals("  bold   text", result)
+        assertEquals("**bold** text".length, result.length)
+    }
+
+    @Test fun `stripTtsMarkup replaces underscores with spaces`() {
+        val result = stripTtsMarkup("_italic_")
+        assertEquals(" italic ", result)
+        assertEquals(8, result.length)
+    }
+
+    @Test fun `stripTtsMarkup replaces backticks with spaces`() {
+        val result = stripTtsMarkup("`code`")
+        assertEquals(" code ", result)
+    }
+
+    @Test fun `stripTtsMarkup replaces hash with space`() {
+        val result = stripTtsMarkup("# Title")
+        assertEquals("  Title", result)
+    }
+
+    @Test fun `stripTtsMarkup preserves string length for emoji`() {
+        // 😀 is a surrogate pair (2 Java chars) → 2 spaces; plus surrounding spaces → 4 spaces total
+        val emoji = "😀"  // 😀, length = 2
+        val text  = "hi $emoji there"  // "hi " + 2-char-emoji + " there" = 11 chars
+        val result = stripTtsMarkup(text)
+        assertEquals(text.length, result.length)
+        assertEquals("hi    there", result)  // 4 spaces: original space + 2 from emoji + following space
+    }
+
+    @Test fun `stripTtsMarkup preserves offsets so onRangeStart maps correctly`() {
+        // "**Hi**" → "  Hi  " — 'H' still at index 2, 'i' at index 3
+        val original = "**Hi**"
+        val cleaned  = stripTtsMarkup(original)
+        assertEquals(original.length, cleaned.length)
+        assertEquals('H', cleaned[2])
+        assertEquals('i', cleaned[3])
+    }
 }
