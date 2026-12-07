@@ -73,8 +73,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.material3.Icon
@@ -498,29 +496,28 @@ internal fun DozzieChatOverlay(
                         reverseLayout  = true,
                         modifier       = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
+                                // Overdraw white-to-transparent; no DstIn / Offscreen needed on
+                                // a white background, and avoids punching through the backdrop.
                                 val topPx = 16.dp.toPx()
                                 val botPx = 12.dp.toPx()
                                 val h     = size.height
                                 if (topAlpha > 0f) drawRect(
                                     brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        1f to Color.Black,
+                                        0f to Color.White,
+                                        1f to Color.Transparent,
                                         startY = 0f, endY = topPx,
                                     ),
-                                    alpha     = topAlpha,
-                                    blendMode = BlendMode.DstIn,
+                                    alpha = topAlpha,
                                 )
                                 if (botAlpha > 0f) drawRect(
                                     brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        0f to Color.Black,
-                                        1f to Color.Transparent,
+                                        0f to Color.Transparent,
+                                        1f to Color.White,
                                         startY = h - botPx, endY = h,
                                     ),
-                                    alpha     = botAlpha,
-                                    blendMode = BlendMode.DstIn,
+                                    alpha = botAlpha,
                                 )
                             },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 12.dp, bottom = 4.dp),
