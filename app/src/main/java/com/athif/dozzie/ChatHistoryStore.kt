@@ -202,6 +202,37 @@ internal fun validateRename(raw: String): String? {
     return if (trimmed.isBlank()) null else trimmed.take(40)
 }
 
+// ── Typewriter reveal helpers ─────────────────────────────────────────────────
+
+/**
+ * Returns text up to and including the [visibleWords]-th word (1-based).
+ * Words are runs of non-whitespace; original spacing between them is preserved.
+ * Returns the full [text] when [visibleWords] ≥ actual word count.
+ * Returns "" when [visibleWords] ≤ 0 or [text] is empty.
+ */
+internal fun revealPrefix(text: String, visibleWords: Int): String {
+    if (visibleWords <= 0 || text.isEmpty()) return ""
+    var count = 0
+    var i     = 0
+    val len   = text.length
+    while (i < len) {
+        while (i < len && text[i].isWhitespace()) i++
+        if (i == len) break
+        while (i < len && !text[i].isWhitespace()) i++
+        count++
+        if (count >= visibleWords) return text.substring(0, i)
+    }
+    return text
+}
+
+/** Delay (ms) between words so the full reveal takes ~2500ms; clamped to [15, 45] ms. */
+internal fun revealDelayMs(wordCount: Int): Long =
+    (2500L / maxOf(wordCount, 1)).coerceIn(15L, 45L)
+
+/** Pure gate: should a reply animate at all? */
+internal fun shouldAnimateReveal(animate: Boolean, finished: Boolean, animEnabled: Boolean): Boolean =
+    animate && !finished && animEnabled
+
 // ── Validate a parsed SavedChat (Gson can produce null in non-null fields) ───
 
 private fun SavedChat?.isValid(): Boolean =

@@ -154,18 +154,7 @@ internal fun ChatBackdrop(mode: ChatBackdropMode) {
         ChatBackdropMode.FakeFrost -> Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    // Uniform frost — no grey band, no blend. (Note: the thin
-                    // grey strip behind the status bar icons is SystemUI's own
-                    // scrim, drawn above our window — it is NOT ours and we
-                    // can't paint or remove it from an overlay.)
-                    Brush.verticalGradient(
-                        0f    to Color(0xFAFFFFFF),
-                        0.12f to Color(0xF4F2F6FA),
-                        0.55f to Color(0xF9EAF0F6),
-                        1f    to Color(0xFCF4F7FA),
-                    ),
-                ),
+                .background(Color.White),
         )
     }
 }
@@ -247,6 +236,26 @@ internal fun DozzieChatOverlay(
         LaunchedEffect(Unit) { while (true) { delay(30_000L); nowMs = System.currentTimeMillis() } }
         val clipboard = LocalClipboardManager.current
 
+        // Typewriter reveal: track which AssistantMsg ttsIds have finished revealing
+        var revealFinishedIds by remember {
+            mutableStateOf<Set<Int>>(
+                homeChatThread.filterIsInstance<ChatItem.AssistantMsg>()
+                    .map { it.ttsId }.toSet()
+            )
+        }
+        // When a new request starts (send/stop/regen/edit), finish all current reveals
+        LaunchedEffect(homeChatInFlight) {
+            if (homeChatInFlight) {
+                revealFinishedIds = revealFinishedIds +
+                    homeChatThread.filterIsInstance<ChatItem.AssistantMsg>().map { it.ttsId }.toSet()
+            }
+        }
+        // When a different chat is loaded, pre-mark all its messages as already revealed
+        LaunchedEffect(homeChatChatId) {
+            revealFinishedIds = revealFinishedIds +
+                homeChatThread.filterIsInstance<ChatItem.AssistantMsg>().map { it.ttsId }.toSet()
+        }
+
         // Plus-panel + attachments state
         val context            = LocalContext.current
         val keyboardController = LocalSoftwareKeyboardController.current
@@ -265,6 +274,14 @@ internal fun DozzieChatOverlay(
             )
         }
 
+        // When the drawer opens, finish all in-progress reveals so action rows become visible
+        LaunchedEffect(showHistory) {
+            if (showHistory) {
+                revealFinishedIds = revealFinishedIds +
+                    homeChatThread.filterIsInstance<ChatItem.AssistantMsg>().map { it.ttsId }.toSet()
+            }
+        }
+
         // The veil — a slightly long, eased fade so the frost reads as *settling*
         // over the screen, in step with the bubble shrinking away beside it.
         // (Deliberately NOT tappable — closing is the X button's job; an
@@ -275,15 +292,6 @@ internal fun DozzieChatOverlay(
             exit    = fadeOut(tween(240, easing = FastOutSlowInEasing)),
         ) {
             ChatBackdrop(ChatBackdropMode.FakeFrost)
-        }
-
-        // White wash — extra opacity when a thread is active so text pops over the glass
-        AnimatedVisibility(
-            visible = visible && homeChatThread.isNotEmpty(),
-            enter   = fadeIn(tween(220)),
-            exit    = fadeOut(tween(220)),
-        ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xEBE9EEF4)))
         }
 
         // Greeting — fades in just after the frost lands; crossfades out when
@@ -493,7 +501,7 @@ internal fun DozzieChatOverlay(
                                 )
                             },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                     ) {
                         items(
                             count = homeChatThread.size,
@@ -541,6 +549,8 @@ internal fun DozzieChatOverlay(
                                 isCardOpen        = openCardIdx == originalIdx,
                                 onToggleCard      = { openCardIdx = if (openCardIdx == originalIdx) null else originalIdx },
                                 onCloseCard       = { openCardIdx = null },
+                                revealFinished    = if (item is ChatItem.AssistantMsg) item.ttsId in revealFinishedIds else false,
+                                onRevealFinished  = { if (item is ChatItem.AssistantMsg) revealFinishedIds = revealFinishedIds + item.ttsId },
                             )
                         }
                     }
@@ -897,7 +907,7 @@ private fun ChatsDrawer(
                 value         = searchText,
                 onValueChange = { searchText = it },
                 singleLine    = true,
-                textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                textStyle     = TextStyle(fontFamily = Nunito, fontSize = HomeChatType.drawerSearch, color = KoalaDark),
                 cursorBrush   = SolidColor(WordOrange),
                 modifier      = Modifier.weight(1f),
                 decorationBox = { inner ->
@@ -906,7 +916,7 @@ private fun ChatsDrawer(
                             Text(
                                 text       = "Search chats",
                                 fontFamily = Nunito,
-                                fontSize   = 16.sp,
+                                fontSize   = HomeChatType.drawerSearch,
                                 color      = MutedText.copy(alpha = 0.6f),
                             )
                         }
@@ -963,7 +973,7 @@ private fun ChatsDrawer(
                         text       = "No chats yet. Say hi to Dozzie.",
                         fontFamily = Nunito,
                         fontWeight = FontWeight.Medium,
-                        fontSize   = 15.sp,
+                        fontSize   = HomeChatType.drawerEmpty,
                         color      = MutedText,
                     )
                 }
@@ -977,8 +987,8 @@ private fun ChatsDrawer(
                             Text(
                                 text       = group.label,
                                 fontFamily = Nunito,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize   = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize   = HomeChatType.drawerGroup,
                                 color      = MutedText.copy(alpha = 0.6f),
                                 modifier   = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
                             )
@@ -1059,7 +1069,7 @@ private fun ChatsDrawer(
                                             text       = chat.title.ifBlank { "Untitled" },
                                             fontFamily = Nunito,
                                             fontWeight = FontWeight.Medium,
-                                            fontSize   = 16.sp,
+                                            fontSize   = HomeChatType.drawerTitle,
                                             color      = KoalaDark,
                                             maxLines   = 1,
                                             overflow   = TextOverflow.Ellipsis,
@@ -1146,7 +1156,7 @@ private fun ChatsDrawer(
                             value         = renameDialogText,
                             onValueChange = { if (it.length <= 40) renameDialogText = it },
                             singleLine    = true,
-                            textStyle     = TextStyle(fontFamily = Nunito, fontSize = 16.sp, color = KoalaDark),
+                            textStyle     = TextStyle(fontFamily = Nunito, fontSize = HomeChatType.drawerRename, color = KoalaDark),
                             cursorBrush   = SolidColor(WordOrange),
                             modifier      = Modifier
                                 .fillMaxWidth()
@@ -1438,10 +1448,10 @@ private fun ChatInputBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x1A2E3642), spotColor = Color(0x2E2E3642))
+                .shadow(6.dp, RoundedCornerShape(28.dp), ambientColor = Color(0x0F000000), spotColor = Color(0x1A000000))
                 .clip(RoundedCornerShape(28.dp))
-                .background(Color(0xB8F5F7F9))
-                .border(1.25.dp, Color(0xD9FFFFFF), RoundedCornerShape(28.dp)),
+                .background(Color(0xFFF4F5F7))
+                .border(1.dp, Color(0xFFE3E7EC), RoundedCornerShape(28.dp)),
         ) {
             Row(
                 modifier = Modifier
@@ -1477,7 +1487,7 @@ private fun ChatInputBar(
                     value           = text,
                     onValueChange   = { text = it },
                     maxLines        = 5,
-                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = 17.sp, color = KoalaDark),
+                    textStyle       = TextStyle(fontFamily = Nunito, fontSize = HomeChatType.inputText, color = KoalaDark),
                     cursorBrush     = SolidColor(WordOrange),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { trySend() }),
@@ -1491,7 +1501,7 @@ private fun ChatInputBar(
                                 Text(
                                     text       = "Ask anything…",
                                     fontFamily = Nunito,
-                                    fontSize   = 17.sp,
+                                    fontSize   = HomeChatType.inputText,
                                     color      = MutedText.copy(alpha = 0.55f),
                                 )
                             }
@@ -1571,7 +1581,7 @@ private fun QuickActionsRow(
                     .shadow(4.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
                     .clip(RoundedCornerShape(50))
                     .background(Color.White)
-                    .border(1.dp, Color(0x1A2E3642), RoundedCornerShape(50))
+                    .border(1.dp, Color(0xFFE3E7EC), RoundedCornerShape(50))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication        = null,
@@ -1584,7 +1594,7 @@ private fun QuickActionsRow(
                     text       = action.label,
                     fontFamily = Nunito,
                     fontWeight = FontWeight.Bold,
-                    fontSize   = 15.sp,
+                    fontSize   = HomeChatType.chipLabel,
                     color      = KoalaDark,
                     maxLines   = 1,
                     overflow   = TextOverflow.Ellipsis,
@@ -1639,7 +1649,7 @@ private fun PlusPanel(
                         .shadow(6.dp, RoundedCornerShape(50), ambientColor = Color(0x1A000000), spotColor = Color(0x2E000000))
                         .clip(RoundedCornerShape(50))
                         .background(Color.White)
-                        .border(1.dp, Color(0x1A2E3642), RoundedCornerShape(50))
+                        .border(1.dp, Color(0xFFE3E7EC), RoundedCornerShape(50))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication        = null,

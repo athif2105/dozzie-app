@@ -22,8 +22,9 @@ sealed class ChatItem {
     data class AssistantMsg(
         val text:        String,
         val ttsId:       Int,
-        val rating:      Rating = Rating.NONE,
-        val createdAtMs: Long   = System.currentTimeMillis(),
+        val rating:      Rating  = Rating.NONE,
+        val createdAtMs: Long    = System.currentTimeMillis(),
+        val animate:     Boolean = false,  // true only for fresh network replies; not persisted
     ) : ChatItem()
     object Thinking : ChatItem() {
         override fun equals(other: Any?) = other is Thinking
@@ -111,7 +112,7 @@ internal fun applyFollowUpOutcome(
     val withoutThinking = chat.thread.dropLast(1)
     return when (outcome) {
         is FollowUpOutcome.Success -> chat.copy(
-            thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, ttsIdSupplier(), createdAtMs = nowMs),
+            thread   = withoutThinking + ChatItem.AssistantMsg(outcome.reply, ttsIdSupplier(), createdAtMs = nowMs, animate = true),
             inFlight = false,
         )
         is FollowUpOutcome.Failure.Cooldown -> {

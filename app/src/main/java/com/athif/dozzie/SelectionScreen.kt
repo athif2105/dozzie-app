@@ -1471,6 +1471,8 @@ internal fun ChatBubble(
     onToggleCard:      () -> Unit = {},
     onCloseCard:       () -> Unit = {},
     use24h:            Boolean = false,
+    revealFinished:    Boolean = false,
+    onRevealFinished:  () -> Unit = {},
 ) {
     if (style == ChatBubbleStyle.HomeGlass) {
         HomeGlassBubble(
@@ -1495,6 +1497,8 @@ internal fun ChatBubble(
             onToggleCard      = onToggleCard,
             onCloseCard       = onCloseCard,
             use24h            = use24h,
+            revealFinished    = revealFinished,
+            onRevealFinished  = onRevealFinished,
         )
         return
     }
@@ -1545,7 +1549,13 @@ internal fun ChatBubble(
                     modifier = Modifier.size(28.dp).clip(CircleShape),
                 )
                 Spacer(Modifier.width(8.dp))
-                val isSpeaking = chatSpeakingTtsId == item.ttsId
+                val isSpeaking   = chatSpeakingTtsId == item.ttsId
+                val shouldReveal = shouldAnimateReveal(item.animate, revealFinished, animEnabled)
+                val actionAlpha by animateFloatAsState(
+                    targetValue   = if (shouldReveal) 0f else 1f,
+                    animationSpec = tween(if (shouldReveal) 0 else 200),
+                    label         = "sheetActionFade",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Box(
                         modifier = Modifier
@@ -1553,66 +1563,84 @@ internal fun ChatBubble(
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                             .widthIn(max = 260.dp),
                     ) {
-                        val hs = if (isSpeaking) chatSpeakerHs else null
-                        Text(
-                            text       = buildHighlightedSegment(item.text, 0, hs),
-                            fontSize   = 15.sp,
-                            fontFamily = Nunito,
-                            lineHeight  = 22.sp,
+                        AnimatedReplyText(
+                            text          = item.text,
+                            ttsId         = item.ttsId,
+                            animate       = shouldReveal,
+                            isSpeaking    = isSpeaking,
+                            chatSpeakerHs = chatSpeakerHs,
+                            onFinished    = onRevealFinished,
+                            fontSize      = 15.sp,
+                            lineHeight    = 22.sp,
+                            color         = Color.Unspecified,
+                            fontFamily    = Nunito,
                         )
                     }
-                    // Action row: copy, speaker, thumbs up/down, regenerate (latest only), age
-                    Row(
-                        modifier = Modifier.padding(start = 2.dp, top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        var copied by remember { mutableStateOf(false) }
-                        LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
-                        ActionIconButton(
-                            icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = if (copied) "Copied" else "Copy",
-                            tint               = SheetCaption,
-                            onClick            = { onCopy(item.text); copied = true },
-                        )
-                        if (speaker != null) {
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .alpha(actionAlpha)
+                                .padding(start = 2.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            var copied by remember { mutableStateOf(false) }
+                            LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
                             ActionIconButton(
-                                icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
-                                                     else Icons.AutoMirrored.Outlined.VolumeUp,
-                                contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
-                                tint               = if (isSpeaking) OrangeBorder else SheetCaption,
-                                onClick            = { onSpeakBubble(item.ttsId, item.text) },
-                            )
-                        }
-                        ActionIconButton(
-                            icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
-                                                 else Icons.Outlined.ThumbUp,
-                            contentDescription = "Thumbs up",
-                            tint               = if (item.rating == Rating.UP) OrangeBorder else SheetCaption,
-                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
-                        )
-                        ActionIconButton(
-                            icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
-                                                 else Icons.Outlined.ThumbDown,
-                            contentDescription = "Thumbs down",
-                            tint               = if (item.rating == Rating.DOWN) OrangeBorder else SheetCaption,
-                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
-                        )
-                        if (isLatestAssistant && !inFlight && !cooldownActive) {
-                            ActionIconButton(
-                                icon               = Icons.Outlined.Refresh,
-                                contentDescription = "Regenerate",
+                                icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = if (copied) "Copied" else "Copy",
                                 tint               = SheetCaption,
-                                onClick            = onRegen,
+                                onClick            = { onCopy(item.text); copied = true },
                             )
+                            if (speaker != null) {
+                                ActionIconButton(
+                                    icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
+                                                         else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
+                                    tint               = if (isSpeaking) OrangeBorder else SheetCaption,
+                                    onClick            = { onSpeakBubble(item.ttsId, item.text) },
+                                )
+                            }
+                            ActionIconButton(
+                                icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
+                                                     else Icons.Outlined.ThumbUp,
+                                contentDescription = "Thumbs up",
+                                tint               = if (item.rating == Rating.UP) OrangeBorder else SheetCaption,
+                                onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
+                            )
+                            ActionIconButton(
+                                icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
+                                                     else Icons.Outlined.ThumbDown,
+                                contentDescription = "Thumbs down",
+                                tint               = if (item.rating == Rating.DOWN) OrangeBorder else SheetCaption,
+                                onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
+                            )
+                            if (isLatestAssistant && !inFlight && !cooldownActive) {
+                                ActionIconButton(
+                                    icon               = Icons.Outlined.Refresh,
+                                    contentDescription = "Regenerate",
+                                    tint               = SheetCaption,
+                                    onClick            = onRegen,
+                                )
+                            }
+                            if (nowMs > 0L && item.createdAtMs > 0L) {
+                                Text(
+                                    text       = replyAgeLabel(item.createdAtMs, nowMs),
+                                    fontSize   = 11.sp,
+                                    fontFamily = Nunito,
+                                    color      = SheetCaption.copy(alpha = 0.6f),
+                                    maxLines   = 1,
+                                    modifier   = Modifier.padding(start = 2.dp),
+                                )
+                            }
                         }
-                        if (nowMs > 0L && item.createdAtMs > 0L) {
-                            Text(
-                                text       = replyAgeLabel(item.createdAtMs, nowMs),
-                                fontSize   = 11.sp,
-                                fontFamily = Nunito,
-                                color      = SheetCaption.copy(alpha = 0.6f),
-                                maxLines   = 1,
-                                modifier   = Modifier.padding(start = 2.dp),
+                        if (shouldReveal) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication        = null,
+                                    ) {},
                             )
                         }
                     }
@@ -1707,17 +1735,73 @@ internal fun ChatBubble(
 
 // ── HomeGlass bubble — home-chat variant (no avatar, white card, tap-reveal card) ──
 
-private object HomeChatType {
-    val msgText   = 17.sp;  val msgLine    = 26.sp  // body text in user and reply bubbles
-    val timeLabel = 12.sp                            // action-row age + tap-card date line
-    val cardBtn   = 14.sp                            // tap-card Copy / Edit buttons
-    val stillThink = 13.sp                           // "Still thinking…"
-    val errorText  = 15.sp                           // error bubble text
+internal object HomeChatType {
+    val msgText    = 18.sp;  val msgLine     = 28.sp
+    val inputText  = 18.sp
+    val chipLabel  = 16.sp
+    val timeLabel  = 12.sp
+    val cardBtn    = 15.sp
+    val cardMin    = 210.dp
+    val stillThink = 14.sp
+    val errorText  = 16.sp
+    val drawerTitle  = 17.sp
+    val drawerGroup  = 13.sp
+    val drawerSearch = 17.sp
+    val drawerEmpty  = 16.sp
+    val drawerRename = 17.sp
 }
 
-private val HomeGlassBubbleBg     = Color.White
-private val HomeGlassBubbleBorder = Color(0xFFDDE3EA)
-private val HomeGlassIconTint     = Color(0xFF8A94A0)
+private val HomeGlassIconTint = Color(0xFF8A94A0)
+
+@Composable
+private fun AnimatedReplyText(
+    text:          String,
+    ttsId:         Int,
+    animate:       Boolean,
+    isSpeaking:    Boolean,
+    chatSpeakerHs: HighlightState?,
+    onFinished:    () -> Unit,
+    fontSize:      androidx.compose.ui.unit.TextUnit,
+    lineHeight:    androidx.compose.ui.unit.TextUnit,
+    color:         Color = KoalaDark,
+    fontFamily:    androidx.compose.ui.text.font.FontFamily? = null,
+    modifier:      Modifier = Modifier,
+) {
+    val wordCount = remember(text) {
+        var c = 0; var i = 0
+        while (i < text.length) {
+            while (i < text.length && text[i].isWhitespace()) i++
+            if (i < text.length) { while (i < text.length && !text[i].isWhitespace()) i++; c++ }
+        }
+        c.coerceAtLeast(1)
+    }
+    var visibleWords by remember(text) { mutableIntStateOf(if (!animate || isSpeaking) Int.MAX_VALUE else 1) }
+    LaunchedEffect(animate, isSpeaking, text) {
+        if (!animate || isSpeaking) {
+            visibleWords = Int.MAX_VALUE
+            return@LaunchedEffect
+        }
+        while (visibleWords < wordCount) {
+            delay(revealDelayMs(wordCount))
+            visibleWords++
+        }
+        onFinished()
+    }
+    DisposableEffect(ttsId) {
+        onDispose { if (visibleWords < wordCount) onFinished() }
+    }
+    val displayText = if (visibleWords >= wordCount) text else revealPrefix(text, visibleWords)
+    val hs = if (isSpeaking) chatSpeakerHs else null
+    Text(
+        text       = buildHighlightedSegment(displayText, 0, hs),
+        fontSize   = fontSize,
+        lineHeight  = lineHeight,
+        color      = color,
+        fontFamily = fontFamily,
+        softWrap   = true,
+        modifier   = modifier,
+    )
+}
 
 @Composable
 private fun HomeGlassBubble(
@@ -1742,6 +1826,8 @@ private fun HomeGlassBubble(
     onToggleCard:      () -> Unit,
     onCloseCard:       () -> Unit,
     use24h:            Boolean,
+    revealFinished:    Boolean = false,
+    onRevealFinished:  () -> Unit = {},
 ) {
     when (item) {
         is ChatItem.UserMsg -> {
@@ -1773,7 +1859,7 @@ private fun HomeGlassBubble(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication        = null,
                             ) { onToggleCard() }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
                     )
                 }
                 // Tap card — appears below (or above when isLatestUser and near bottom)
@@ -1786,11 +1872,11 @@ private fun HomeGlassBubble(
                     Box(
                         modifier = Modifier
                             .padding(top = 4.dp)
-                            .widthIn(min = 200.dp)
+                            .widthIn(min = HomeChatType.cardMin)
                             .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x1A000000), spotColor = Color(0x26000000))
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
-                            .border(0.5.dp, Color(0x1A000000), RoundedCornerShape(14.dp)),
+                            .border(0.5.dp, Color(0xFFE3E7EC), RoundedCornerShape(14.dp)),
                     ) {
                         Column {
                             if (dateLabel != null) {
@@ -1880,77 +1966,103 @@ private fun HomeGlassBubble(
             }
         }
         is ChatItem.AssistantMsg -> {
-            val isSpeaking = chatSpeakingTtsId == item.ttsId
-            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
-                Box(
-                    modifier = Modifier
-                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
-                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .background(HomeGlassBubbleBg)
-                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    val hs = if (isSpeaking) chatSpeakerHs else null
-                    Text(
-                        text       = buildHighlightedSegment(item.text, 0, hs),
-                        fontSize   = HomeChatType.msgText,
-                        fontFamily = Nunito,
-                        lineHeight  = HomeChatType.msgLine,
-                        color      = KoalaDark,
-                    )
-                }
-                // Action row — aligned to bubble left edge
-                Row(
-                    modifier = Modifier.padding(start = 2.dp, top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    var copied by remember { mutableStateOf(false) }
-                    LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
-                    ActionIconButton(
-                        icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = if (copied) "Copied" else "Copy",
-                        tint               = HomeGlassIconTint,
-                        onClick            = { onCopy(item.text); copied = true },
-                    )
-                    if (speaker != null) {
+            val isSpeaking   = chatSpeakingTtsId == item.ttsId
+            val shouldReveal = shouldAnimateReveal(item.animate, revealFinished, animEnabled)
+            val actionAlpha by animateFloatAsState(
+                targetValue   = if (shouldReveal) 0f else 1f,
+                animationSpec = tween(if (shouldReveal) 0 else 200),
+                label         = "actionFade",
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (shouldReveal) Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication        = null,
+                        ) { onRevealFinished() } else Modifier,
+                    ),
+            ) {
+                AnimatedReplyText(
+                    text          = item.text,
+                    ttsId         = item.ttsId,
+                    animate       = shouldReveal,
+                    isSpeaking    = isSpeaking,
+                    chatSpeakerHs = chatSpeakerHs,
+                    onFinished    = onRevealFinished,
+                    fontSize      = HomeChatType.msgText,
+                    lineHeight    = HomeChatType.msgLine,
+                    color         = KoalaDark,
+                    fontFamily    = Nunito,
+                    modifier      = Modifier.padding(bottom = 6.dp),
+                )
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .alpha(actionAlpha)
+                            .padding(start = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        var copied by remember { mutableStateOf(false) }
+                        LaunchedEffect(copied) { if (copied) { delay(1500L); copied = false } }
                         ActionIconButton(
-                            icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
-                                                 else Icons.AutoMirrored.Outlined.VolumeUp,
-                            contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
-                            tint               = if (isSpeaking) OrangeBorder else HomeGlassIconTint,
-                            onClick            = { onSpeakBubble(item.ttsId, item.text) },
-                        )
-                    }
-                    ActionIconButton(
-                        icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
-                                             else Icons.Outlined.ThumbUp,
-                        contentDescription = "Thumbs up",
-                        tint               = if (item.rating == Rating.UP) OrangeBorder else HomeGlassIconTint,
-                        onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
-                    )
-                    ActionIconButton(
-                        icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
-                                             else Icons.Outlined.ThumbDown,
-                        contentDescription = "Thumbs down",
-                        tint               = if (item.rating == Rating.DOWN) OrangeBorder else HomeGlassIconTint,
-                        onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
-                    )
-                    if (isLatestAssistant && !inFlight && !cooldownActive) {
-                        ActionIconButton(
-                            icon               = Icons.Outlined.Refresh,
-                            contentDescription = "Regenerate",
+                            icon               = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = if (copied) "Copied" else "Copy",
                             tint               = HomeGlassIconTint,
-                            onClick            = onRegen,
+                            onClick            = { onCopy(item.text); copied = true },
                         )
+                        if (speaker != null) {
+                            ActionIconButton(
+                                icon               = if (isSpeaking) Icons.AutoMirrored.Outlined.VolumeOff
+                                                     else Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
+                                tint               = if (isSpeaking) OrangeBorder else HomeGlassIconTint,
+                                onClick            = { onSpeakBubble(item.ttsId, item.text) },
+                            )
+                        }
+                        ActionIconButton(
+                            icon               = if (item.rating == Rating.UP) Icons.Filled.ThumbUp
+                                                 else Icons.Outlined.ThumbUp,
+                            contentDescription = "Thumbs up",
+                            tint               = if (item.rating == Rating.UP) OrangeBorder else HomeGlassIconTint,
+                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.UP)) },
+                        )
+                        ActionIconButton(
+                            icon               = if (item.rating == Rating.DOWN) Icons.Filled.ThumbDown
+                                                 else Icons.Outlined.ThumbDown,
+                            contentDescription = "Thumbs down",
+                            tint               = if (item.rating == Rating.DOWN) OrangeBorder else HomeGlassIconTint,
+                            onClick            = { onRate(item.ttsId, toggleRating(item.rating, Rating.DOWN)) },
+                        )
+                        if (isLatestAssistant && !inFlight && !cooldownActive) {
+                            ActionIconButton(
+                                icon               = Icons.Outlined.Refresh,
+                                contentDescription = "Regenerate",
+                                tint               = HomeGlassIconTint,
+                                onClick            = onRegen,
+                            )
+                        }
+                        if (nowMs > 0L && item.createdAtMs > 0L) {
+                            Text(
+                                text     = replyAgeLabel(item.createdAtMs, nowMs),
+                                fontSize = HomeChatType.timeLabel,
+                                fontFamily = Nunito,
+                                color    = HomeGlassIconTint.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 2.dp),
+                            )
+                        }
                     }
-                    if (nowMs > 0L && item.createdAtMs > 0L) {
-                        Text(
-                            text       = replyAgeLabel(item.createdAtMs, nowMs),
-                            fontSize   = HomeChatType.timeLabel,
-                            fontFamily = Nunito,
-                            color      = HomeGlassIconTint.copy(alpha = 0.7f),
-                            maxLines   = 1,
-                            modifier   = Modifier.padding(start = 2.dp),
+                    if (shouldReveal) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication        = null,
+                                ) {},
                         )
                     }
                 }
@@ -1959,27 +2071,16 @@ private fun HomeGlassBubble(
         is ChatItem.Thinking -> {
             var showStillThinking by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { delay(8_000L); showStillThinking = true }
-            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
-                Box(
-                    modifier = Modifier
-                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
-                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .background(HomeGlassBubbleBg)
-                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Column {
-                        if (animEnabled) ThinkingDots()
-                        else Text("…", fontSize = HomeChatType.msgText, fontFamily = Nunito, color = HomeGlassIconTint)
-                        Text(
-                            text       = "Still thinking, this can take a moment.",
-                            fontSize   = HomeChatType.stillThink,
-                            fontFamily = Nunito,
-                            color      = HomeGlassIconTint,
-                            modifier   = Modifier.alpha(if (showStillThinking) 1f else 0f),
-                        )
-                    }
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (animEnabled) ThinkingDots()
+                else Text("…", fontSize = HomeChatType.msgText, fontFamily = Nunito, color = HomeGlassIconTint)
+                Text(
+                    text     = "Still thinking, this can take a moment.",
+                    fontSize = HomeChatType.stillThink,
+                    fontFamily = Nunito,
+                    color    = HomeGlassIconTint,
+                    modifier = Modifier.alpha(if (showStillThinking) 1f else 0f),
+                )
             }
         }
         is ChatItem.ErrorMsg -> {
@@ -1990,23 +2091,14 @@ private fun HomeGlassBubble(
                 is FollowUpErrorKind.Slow       -> "Dozzie is taking too long. Try again?"
                 is FollowUpErrorKind.Busy       -> "Dozzie's brain is busy right now. Try again?"
             }
-            Column(modifier = Modifier.fillMaxWidth(0.88f)) {
-                Box(
-                    modifier = Modifier
-                        .shadow(4.dp, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp), ambientColor = Color(0x14000000), spotColor = Color(0x1F000000))
-                        .clip(RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .background(HomeGlassBubbleBg)
-                        .border(1.dp, HomeGlassBubbleBorder, RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text       = errorText,
-                        color      = HomeGlassIconTint,
-                        fontSize   = HomeChatType.errorText,
-                        fontFamily = Nunito,
-                        lineHeight  = HomeChatType.msgLine,
-                    )
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text       = errorText,
+                    color      = HomeGlassIconTint,
+                    fontSize   = HomeChatType.errorText,
+                    fontFamily = Nunito,
+                    lineHeight  = HomeChatType.msgLine,
+                )
                 if (item.retryQuestion != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -2421,6 +2513,18 @@ internal fun ResultScreen(
                                 ) {
                                     val lastAssistantIdx = chatThread.indexOfLast { it is ChatItem.AssistantMsg }
                                     val lastUserIdx      = chatThread.indexOfLast { it is ChatItem.UserMsg }
+                                    var sheetRevealFinishedIds by remember {
+                                        mutableStateOf<Set<Int>>(
+                                            chatThread.filterIsInstance<ChatItem.AssistantMsg>()
+                                                .map { it.ttsId }.toSet()
+                                        )
+                                    }
+                                    LaunchedEffect(followUpInFlight) {
+                                        if (followUpInFlight) {
+                                            sheetRevealFinishedIds = sheetRevealFinishedIds +
+                                                chatThread.filterIsInstance<ChatItem.AssistantMsg>().map { it.ttsId }.toSet()
+                                        }
+                                    }
                                     for ((idx, item) in chatThread.withIndex()) {
                                         ChatBubble(
                                             item              = item,
@@ -2459,6 +2563,8 @@ internal fun ResultScreen(
                                                 if (item is ChatItem.UserMsg) editingFollowUp = item.text
                                             },
                                             nowMs             = nowMs,
+                                            revealFinished    = if (item is ChatItem.AssistantMsg) item.ttsId in sheetRevealFinishedIds else false,
+                                            onRevealFinished  = { if (item is ChatItem.AssistantMsg) sheetRevealFinishedIds = sheetRevealFinishedIds + item.ttsId },
                                         )
                                         Spacer(Modifier.height(8.dp))
                                     }
