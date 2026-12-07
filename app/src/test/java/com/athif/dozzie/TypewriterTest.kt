@@ -157,6 +157,24 @@ class TypewriterTest {
         }
     }
 
+    // ── threadFadeAlphas ──────────────────────────────────────────────────────
+
+    @Test fun `threadFadeAlphas both false gives no fades`() {
+        assertEquals(Pair(0f, 0f), threadFadeAlphas(canScrollForward = false, canScrollBackward = false))
+    }
+
+    @Test fun `threadFadeAlphas canScrollForward only gives top fade`() {
+        assertEquals(Pair(1f, 0f), threadFadeAlphas(canScrollForward = true, canScrollBackward = false))
+    }
+
+    @Test fun `threadFadeAlphas canScrollBackward only gives bottom fade`() {
+        assertEquals(Pair(0f, 1f), threadFadeAlphas(canScrollForward = false, canScrollBackward = true))
+    }
+
+    @Test fun `threadFadeAlphas both true gives both fades`() {
+        assertEquals(Pair(1f, 1f), threadFadeAlphas(canScrollForward = true, canScrollBackward = true))
+    }
+
     // ── Round-trip: toSaved → toThread drops the flag ────────────────────────
 
     @Test fun `round-trip toSaved then toThread animate is false`() {

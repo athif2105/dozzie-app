@@ -482,6 +482,17 @@ internal fun DozzieChatOverlay(
                     }
                     val lastAssistantIdx = homeChatThread.indexOfLast { it is ChatItem.AssistantMsg }
                     val lastUserIdx      = homeChatThread.indexOfLast { it is ChatItem.UserMsg }
+                    // reverseLayout=true: index 0 = newest (bottom); canScrollForward = older msgs above
+                    val topAlpha by animateFloatAsState(
+                        targetValue   = if (lazyState.canScrollForward) 1f else 0f,
+                        animationSpec = tween(150),
+                        label         = "threadTopFade",
+                    )
+                    val botAlpha by animateFloatAsState(
+                        targetValue   = if (lazyState.canScrollBackward) 1f else 0f,
+                        animationSpec = tween(150),
+                        label         = "threadBotFade",
+                    )
                     androidx.compose.foundation.lazy.LazyColumn(
                         state          = lazyState,
                         reverseLayout  = true,
@@ -490,17 +501,29 @@ internal fun DozzieChatOverlay(
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
-                                drawRect(
+                                val topPx = 24.dp.toPx()
+                                val botPx = 12.dp.toPx()
+                                val h     = size.height
+                                if (topAlpha > 0f) drawRect(
                                     brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        0f    to Color.Transparent,
-                                        0.07f to Color.Black,
-                                        0.93f to Color.Black,
-                                        1f    to Color.Transparent,
+                                        0f to Color.Transparent,
+                                        1f to Color.Black,
+                                        startY = 0f, endY = topPx,
                                     ),
+                                    alpha     = topAlpha,
+                                    blendMode = BlendMode.DstIn,
+                                )
+                                if (botAlpha > 0f) drawRect(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        0f to Color.Black,
+                                        1f to Color.Transparent,
+                                        startY = h - botPx, endY = h,
+                                    ),
+                                    alpha     = botAlpha,
                                     blendMode = BlendMode.DstIn,
                                 )
                             },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 12.dp, bottom = 4.dp),
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                     ) {
                         items(

@@ -233,6 +233,15 @@ internal fun revealDelayMs(wordCount: Int): Long =
 internal fun shouldAnimateReveal(animate: Boolean, finished: Boolean, animEnabled: Boolean): Boolean =
     animate && !finished && animEnabled
 
+/**
+ * Target alpha values for the thread edge fades.
+ * reverseLayout=true: canScrollForward = older content hidden above (top fade),
+ * canScrollBackward = newer content hidden below (bottom fade, only while scrolled up).
+ * Returns Pair(topAlpha, bottomAlpha) each 0f or 1f.
+ */
+internal fun threadFadeAlphas(canScrollForward: Boolean, canScrollBackward: Boolean): Pair<Float, Float> =
+    Pair(if (canScrollForward) 1f else 0f, if (canScrollBackward) 1f else 0f)
+
 // ── Validate a parsed SavedChat (Gson can produce null in non-null fields) ───
 
 private fun SavedChat?.isValid(): Boolean =
