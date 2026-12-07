@@ -501,7 +501,7 @@ internal fun DozzieChatOverlay(
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
-                                val topPx = 24.dp.toPx()
+                                val topPx = 16.dp.toPx()
                                 val botPx = 12.dp.toPx()
                                 val h     = size.height
                                 if (topAlpha > 0f) drawRect(
